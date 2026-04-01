@@ -1,0 +1,111 @@
+CREATE TABLE `accounts` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`type` text NOT NULL,
+	`balance` real DEFAULT 0 NOT NULL,
+	`opening_balance` real DEFAULT 0 NOT NULL,
+	`currency` text DEFAULT 'INR' NOT NULL,
+	`color` text DEFAULT '#4F6EF7' NOT NULL,
+	`icon` text DEFAULT '🏦' NOT NULL,
+	`statement_day` integer,
+	`due_date_day` integer,
+	`credit_limit` real,
+	`is_archived` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `categories` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`type` text NOT NULL,
+	`emoji` text DEFAULT '✦' NOT NULL,
+	`color` text DEFAULT '#8A8AA0' NOT NULL,
+	`sort_order` integer DEFAULT 0 NOT NULL,
+	`is_default` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `emis` (
+	`id` text PRIMARY KEY NOT NULL,
+	`label` text NOT NULL,
+	`amount` real NOT NULL,
+	`total_installments` integer NOT NULL,
+	`paid_installments` integer DEFAULT 0 NOT NULL,
+	`start_date` integer NOT NULL,
+	`end_date` integer NOT NULL,
+	`account_id` text NOT NULL,
+	`category_id` text,
+	`is_settled` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`category_id`) REFERENCES `categories`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `payments` (
+	`id` text PRIMARY KEY NOT NULL,
+	`split_id` text NOT NULL,
+	`amount` real NOT NULL,
+	`date` integer NOT NULL,
+	`notes` text,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`split_id`) REFERENCES `splits`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `people` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`phone` text,
+	`created_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE `recurring` (
+	`id` text PRIMARY KEY NOT NULL,
+	`label` text NOT NULL,
+	`type` text NOT NULL,
+	`amount` real NOT NULL,
+	`category_id` text,
+	`account_id` text NOT NULL,
+	`frequency` text NOT NULL,
+	`interval_days` integer,
+	`start_date` integer NOT NULL,
+	`end_date` integer,
+	`next_due` integer NOT NULL,
+	`is_active` integer DEFAULT true NOT NULL,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`category_id`) REFERENCES `categories`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `splits` (
+	`id` text PRIMARY KEY NOT NULL,
+	`transaction_id` text NOT NULL,
+	`person_id` text NOT NULL,
+	`total_amount` real NOT NULL,
+	`your_share` real NOT NULL,
+	`their_share` real NOT NULL,
+	`is_settled` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`transaction_id`) REFERENCES `transactions`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`person_id`) REFERENCES `people`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `transactions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`type` text NOT NULL,
+	`amount` real NOT NULL,
+	`category_id` text,
+	`account_id` text NOT NULL,
+	`to_account_id` text,
+	`date` integer NOT NULL,
+	`notes` text,
+	`tags` text,
+	`receipt_uri` text,
+	`recurring_id` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`category_id`) REFERENCES `categories`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`to_account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`recurring_id`) REFERENCES `recurring`(`id`) ON UPDATE no action ON DELETE no action
+);
