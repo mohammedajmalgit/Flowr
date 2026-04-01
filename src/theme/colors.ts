@@ -1,0 +1,36 @@
+export const Colors = {
+  primary: '#4F6EF7',
+  primaryDim: 'rgba(79, 110, 247, 0.12)',
+  income: '#22C55E',
+  incomeDim: 'rgba(34, 197, 94, 0.12)',
+  expense: '#F87171',
+  expenseDim: 'rgba(248, 113, 113, 0.12)',
+  warning: '#FBBF24',
+  warningDim: 'rgba(251, 191, 36, 0.12)',
+
+  dark: {
+    bg: '#0C0C14',
+    surface: '#16161F',
+    card: '#1E1E2A',
+    elevated: '#252532',
+    border: '#2E2E3E',
+    text: '#F0F0FF',
+    textSecondary: '#8A8AA0',
+    textMuted: '#55556A',
+    tabBar: '#13131C',
+    tabBorder: '#1F1F2E',
+  },
+
+  light: {
+    bg: '#F5F5FA',
+    surface: '#EBEBF5',
+    card: '#FFFFFF',
+    elevated: '#FFFFFF',
+    border: '#DDDDE8',
+    text: '#1A1A2E',
+    textSecondary: '#6B6B88',
+    textMuted: '#A0A0B8',
+    tabBar: '#FFFFFF',
+    tabBorder: '#EAEAF0',
+  },
+};
