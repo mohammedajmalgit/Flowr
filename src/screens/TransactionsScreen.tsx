@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,56 +9,120 @@ import {
   StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
-
-const TRANSACTIONS = [
-  {
-    date: 'Today, Jun 7',
-    items: [
-      { id: '1', label: 'Swiggy', category: 'Food', amount: -450, account: 'PhonePe', emoji: '🍔', tags: ['#lunch'] },
-      { id: '2', label: 'Uber', category: 'Transport', amount: -320, account: 'HDFC', emoji: '🚗', tags: [] },
-    ],
-  },
-  {
-    date: 'Jun 4',
-    items: [
-      { id: '3', label: 'Electricity Bill', category: 'Bills', amount: -1850, account: 'HDFC', emoji: '⚡', tags: ['#home'] },
-      { id: '4', label: 'Freelance Payment', category: 'Income', amount: 12000, account: 'HDFC', emoji: '💻', tags: ['#work'] },
-    ],
-  },
-  {
-    date: 'Jun 3',
-    items: [
-      { id: '5', label: 'Amazon', category: 'Shopping', amount: -3200, account: 'Axis CC', emoji: '🛍️', tags: [] },
-      { id: '6', label: 'Netflix', category: 'Entertainment', amount: -649, account: 'Axis CC', emoji: '🎬', tags: [] },
-    ],
-  },
-  {
-    date: 'Jun 2',
-    items: [
-      { id: '7', label: 'Petrol', category: 'Transport', amount: -2500, account: 'Cash', emoji: '⛽', tags: [] },
-      { id: '8', label: 'Pharmacy', category: 'Health', amount: -380, account: 'Cash', emoji: '💊', tags: [] },
-    ],
-  },
-  {
-    date: 'Jun 1',
-    items: [
-      { id: '9', label: 'Salary', category: 'Income', amount: 85000, account: 'HDFC', emoji: '💼', tags: ['#work'] },
-    ],
-  },
-];
+import { getDb } from '../db/client';
+import { accounts, transactions, categories } from '../db/schema';
+import { eq, and, gte, lte, desc } from 'drizzle-orm';
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
   if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs}`;
+  return `₹${abs.toFixed(0)}`;
 }
+
+function fmtGroupDate(date: Date): string {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+// Generate last 6 calendar months
+function getMonths() {
+  const now = new Date();
+  return Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+    return {
+      label: d.toLocaleString('en-IN', { month: 'short' }),
+      year: d.getFullYear(),
+      month: d.getMonth(),
+    };
+  });
+}
+
+type TxRow = {
+  id: string;
+  type: string;
+  amount: number;
+  date: Date;
+  notes: string | null;
+  catName: string | null;
+  catEmoji: string | null;
+  accName: string | null;
+};
 
 export default function TransactionsScreen() {
   const t = useTheme();
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const months = useMemo(() => getMonths(), []);
+  const [selectedIdx, setSelectedIdx] = useState(5); // current month
+  const [txList, setTxList] = useState<TxRow[]>([]);
+  const [income, setIncome] = useState(0);
+  const [expense, setExpense] = useState(0);
+
+  const loadData = useCallback(async () => {
+    const db = getDb();
+    const sel = months[selectedIdx];
+    const start = new Date(sel.year, sel.month, 1);
+    const end = new Date(sel.year, sel.month + 1, 0, 23, 59, 59);
+
+    const rows = await db
+      .select({
+        id: transactions.id,
+        type: transactions.type,
+        amount: transactions.amount,
+        date: transactions.date,
+        notes: transactions.notes,
+        catName: categories.name,
+        catEmoji: categories.emoji,
+        accName: accounts.name,
+      })
+      .from(transactions)
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+      .where(and(gte(transactions.date, start), lte(transactions.date, end)))
+      .orderBy(desc(transactions.date));
+
+    setTxList(rows as TxRow[]);
+    setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
+    setExpense(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+  }, [selectedIdx, months]);
+
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+
+  // Filter by search query
+  const filtered = search.trim()
+    ? txList.filter(
+        (tx) =>
+          (tx.catName ?? '').toLowerCase().includes(search.toLowerCase()) ||
+          (tx.notes ?? '').toLowerCase().includes(search.toLowerCase()) ||
+          (tx.accName ?? '').toLowerCase().includes(search.toLowerCase()),
+      )
+    : txList;
+
+  // Group by date
+  const groups = useMemo(() => {
+    const map = new Map<string, TxRow[]>();
+    for (const tx of filtered) {
+      const key = tx.date.toDateString();
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(tx);
+    }
+    return Array.from(map.entries()).map(([key, items]) => ({
+      date: new Date(key),
+      label: fmtGroupDate(new Date(key)),
+      items,
+    }));
+  }, [filtered]);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -70,24 +134,25 @@ export default function TransactionsScreen() {
         <View style={styles.headerActions}>
           <TouchableOpacity
             style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
-            onPress={() => setShowSearch(!showSearch)}
+            onPress={() => {
+              setShowSearch(!showSearch);
+              if (showSearch) setSearch('');
+            }}
           >
             <Text style={{ fontSize: 16 }}>🔍</Text>
-          </TouchableOpacity>
-          <View style={{ width: 8 }} />
-          <TouchableOpacity style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={{ fontSize: 16 }}>⊞</Text>
           </TouchableOpacity>
         </View>
       </View>
 
       {/* Search Bar */}
       {showSearch && (
-        <View style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}>
+        <View
+          style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}
+        >
           <Text style={{ fontSize: 16, marginRight: 8 }}>🔍</Text>
           <TextInput
             style={[styles.searchInput, { color: t.text }]}
-            placeholder="Search transactions…"
+            placeholder="Search by category, note, account…"
             placeholderTextColor={t.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -103,24 +168,25 @@ export default function TransactionsScreen() {
         style={styles.monthScroll}
         contentContainerStyle={{ paddingHorizontal: 20 }}
       >
-        {['Apr', 'May', 'Jun', 'Jul'].map((m, i) => (
+        {months.map((m, i) => (
           <TouchableOpacity
-            key={m}
+            key={`${m.year}-${m.month}`}
             style={[
               styles.monthChip,
               {
-                backgroundColor: i === 2 ? Colors.primary : t.card,
-                borderColor: i === 2 ? Colors.primary : t.border,
+                backgroundColor: i === selectedIdx ? Colors.primary : t.card,
+                borderColor: i === selectedIdx ? Colors.primary : t.border,
               },
             ]}
+            onPress={() => setSelectedIdx(i)}
           >
             <Text
               style={[
                 styles.monthLabel,
-                { color: i === 2 ? '#fff' : t.textSecondary },
+                { color: i === selectedIdx ? '#fff' : t.textSecondary },
               ]}
             >
-              {m} {i === 2 ? '2025' : ''}
+              {m.label} {i === selectedIdx ? m.year : ''}
             </Text>
           </TouchableOpacity>
         ))}
@@ -130,58 +196,81 @@ export default function TransactionsScreen() {
       <View style={[styles.summaryStrip, { backgroundColor: t.surface }]}>
         <View style={styles.summaryItem}>
           <Text style={[styles.summaryLabel, { color: t.textMuted }]}>Income</Text>
-          <Text style={[styles.summaryValue, { color: Colors.income }]}>+₹97K</Text>
+          <Text style={[styles.summaryValue, { color: Colors.income }]}>+{fmt(income)}</Text>
         </View>
         <View style={[styles.summaryDivider, { backgroundColor: t.border }]} />
         <View style={styles.summaryItem}>
           <Text style={[styles.summaryLabel, { color: t.textMuted }]}>Expenses</Text>
-          <Text style={[styles.summaryValue, { color: Colors.expense }]}>−₹32.4K</Text>
+          <Text style={[styles.summaryValue, { color: Colors.expense }]}>−{fmt(expense)}</Text>
         </View>
         <View style={[styles.summaryDivider, { backgroundColor: t.border }]} />
         <View style={styles.summaryItem}>
           <Text style={[styles.summaryLabel, { color: t.textMuted }]}>Net</Text>
-          <Text style={[styles.summaryValue, { color: Colors.primary }]}>₹64.6K</Text>
+          <Text
+            style={[
+              styles.summaryValue,
+              { color: income - expense >= 0 ? Colors.income : Colors.expense },
+            ]}
+          >
+            {fmt(income - expense)}
+          </Text>
         </View>
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {TRANSACTIONS.map((group) => (
-          <View key={group.date} style={styles.group}>
-            <Text style={[styles.groupDate, { color: t.textMuted }]}>{group.date}</Text>
-            <View style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}>
-              {group.items.map((tx, i) => (
-                <TouchableOpacity
-                  key={tx.id}
-                  style={[
-                    styles.txRow,
-                    i < group.items.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
-                  ]}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
-                    <Text style={{ fontSize: 18 }}>{tx.emoji}</Text>
-                  </View>
-                  <View style={styles.txInfo}>
-                    <Text style={[styles.txLabel, { color: t.text }]}>{tx.label}</Text>
-                    <Text style={[styles.txMeta, { color: t.textMuted }]}>
-                      {tx.category} · {tx.account}
-                      {tx.tags.length > 0 ? '  ' + tx.tags.join(' ') : ''}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.txAmount,
-                      { color: tx.amount > 0 ? Colors.income : Colors.expense },
-                    ]}
-                  >
-                    {tx.amount > 0 ? '+' : ''}
-                    {fmt(tx.amount)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+        {groups.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={{ fontSize: 40, marginBottom: 12 }}>📭</Text>
+            <Text style={[styles.emptyText, { color: t.textMuted }]}>
+              No transactions for this month.
+            </Text>
           </View>
-        ))}
+        ) : (
+          groups.map((group) => (
+            <View key={group.date.toDateString()} style={styles.group}>
+              <Text style={[styles.groupDate, { color: t.textMuted }]}>{group.label}</Text>
+              <View
+                style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}
+              >
+                {group.items.map((tx, i) => (
+                  <TouchableOpacity
+                    key={tx.id}
+                    style={[
+                      styles.txRow,
+                      i < group.items.length - 1 && {
+                        borderBottomWidth: 1,
+                        borderBottomColor: t.border,
+                      },
+                    ]}
+                    activeOpacity={0.7}
+                  >
+                    <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
+                      <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? '💰'}</Text>
+                    </View>
+                    <View style={styles.txInfo}>
+                      <Text style={[styles.txLabel, { color: t.text }]}>
+                        {tx.catName ?? (tx.type === 'transfer' ? 'Transfer' : 'Uncategorized')}
+                      </Text>
+                      <Text style={[styles.txMeta, { color: t.textMuted }]}>
+                        {tx.accName ?? '—'}
+                        {tx.notes ? '  ·  ' + tx.notes : ''}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.txAmount,
+                        { color: tx.type === 'income' ? Colors.income : Colors.expense },
+                      ]}
+                    >
+                      {tx.type === 'income' ? '+' : '−'}
+                      {fmt(tx.amount)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))
+        )}
         <View style={{ height: 24 }} />
       </ScrollView>
     </SafeAreaView>
@@ -239,11 +328,26 @@ const styles = StyleSheet.create({
   summaryValue: { fontSize: 15, fontWeight: '700' },
   summaryDivider: { width: 1, marginVertical: 4 },
   scroll: { paddingHorizontal: 20 },
+  empty: { alignItems: 'center', paddingVertical: 60 },
+  emptyText: { fontSize: 14, textAlign: 'center' },
   group: { marginBottom: 20 },
-  groupDate: { fontSize: 12, fontWeight: '500', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
+  groupDate: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   groupList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   txRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  txEmoji: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  txEmoji: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
   txInfo: { flex: 1 },
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },

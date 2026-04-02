@@ -1,0 +1,532 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  StatusBar,
+  Modal,
+  TextInput,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTheme, Colors } from '../theme';
+import { getDb } from '../db/client';
+import { categories } from '../db/schema';
+import type { Category } from '../db/schema';
+import { eq, and, asc } from 'drizzle-orm';
+
+const PRESET_COLORS = [
+  '#F87171', '#FB923C', '#FBBF24', '#34D399', '#22C55E',
+  '#60A5FA', '#818CF8', '#A78BFA', '#F472B6', '#FB7185',
+  '#10B981', '#14B8A6', '#06B6D4', '#3B82F6', '#8B5CF6',
+  '#EC4899', '#6366F1', '#8A8AA0', '#4F6EF7', '#F59E0B',
+];
+
+const COMMON_EMOJIS = [
+  '🍔', '🚗', '🛍️', '🎬', '💊', '📄', '📚', '✈️', '🏠', '✦',
+  '💼', '💻', '📈', '🎁', '💰', '🎯', '🏋️', '☕', '🎵', '🐾',
+  '🌿', '🏥', '🎓', '🔧', '🍕', '🚌', '💅', '🐶', '🎮', '⚡',
+];
+
+function genId(): string {
+  return `cat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+type TabType = 'expense' | 'income';
+
+type FormState = {
+  name: string;
+  emoji: string;
+  color: string;
+};
+
+const emptyForm = (): FormState => ({
+  name: '',
+  emoji: '✦',
+  color: Colors.primary,
+});
+
+export default function CategoriesScreen() {
+  const t = useTheme();
+  const [activeTab, setActiveTab] = useState<TabType>('expense');
+  const [catList, setCatList] = useState<Category[]>([]);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(emptyForm());
+
+  const loadCategories = useCallback(async () => {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(categories)
+      .where(eq(categories.type, activeTab))
+      .orderBy(asc(categories.sortOrder));
+    setCatList(rows);
+  }, [activeTab]);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  const openAdd = () => {
+    setEditingId(null);
+    setForm(emptyForm());
+    setModalVisible(true);
+  };
+
+  const openEdit = (cat: Category) => {
+    setEditingId(cat.id);
+    setForm({ name: cat.name, emoji: cat.emoji, color: cat.color });
+    setModalVisible(true);
+  };
+
+  const saveCategory = async () => {
+    const name = form.name.trim();
+    if (!name) {
+      Alert.alert('Required', 'Category name cannot be empty.');
+      return;
+    }
+    const db = getDb();
+    const now = new Date();
+
+    if (editingId) {
+      await db
+        .update(categories)
+        .set({ name, emoji: form.emoji, color: form.color })
+        .where(eq(categories.id, editingId));
+    } else {
+      const maxOrder = catList.length > 0 ? catList[catList.length - 1].sortOrder + 1 : 0;
+      await db.insert(categories).values({
+        id: genId(),
+        name,
+        type: activeTab,
+        emoji: form.emoji,
+        color: form.color,
+        sortOrder: maxOrder,
+        isDefault: false,
+        createdAt: now,
+      });
+    }
+    setModalVisible(false);
+    loadCategories();
+  };
+
+  const confirmDelete = (cat: Category) => {
+    Alert.alert('Delete Category', `Delete "${cat.name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const db = getDb();
+          await db.delete(categories).where(eq(categories.id, cat.id));
+          loadCategories();
+        },
+      },
+    ]);
+  };
+
+  const moveUp = async (index: number) => {
+    if (index === 0) return;
+    const db = getDb();
+    const current = catList[index];
+    const prev = catList[index - 1];
+    await db
+      .update(categories)
+      .set({ sortOrder: prev.sortOrder })
+      .where(eq(categories.id, current.id));
+    await db
+      .update(categories)
+      .set({ sortOrder: current.sortOrder })
+      .where(eq(categories.id, prev.id));
+    loadCategories();
+  };
+
+  const moveDown = async (index: number) => {
+    if (index === catList.length - 1) return;
+    const db = getDb();
+    const current = catList[index];
+    const next = catList[index + 1];
+    await db
+      .update(categories)
+      .set({ sortOrder: next.sortOrder })
+      .where(eq(categories.id, current.id));
+    await db
+      .update(categories)
+      .set({ sortOrder: current.sortOrder })
+      .where(eq(categories.id, next.id));
+    loadCategories();
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
+      <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
+
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: t.text }]}>Categories</Text>
+        <TouchableOpacity
+          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          onPress={openAdd}
+        >
+          <Text style={{ fontSize: 18, color: t.text }}>+</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Tab Switcher */}
+      <View style={[styles.tabBar, { backgroundColor: t.card, borderColor: t.border }]}>
+        {(['expense', 'income'] as TabType[]).map((tab) => {
+          const active = activeTab === tab;
+          const color = tab === 'expense' ? Colors.expense : Colors.income;
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={[
+                styles.tabBtn,
+                active && { backgroundColor: color + '22', borderColor: color },
+                !active && { borderColor: 'transparent' },
+              ]}
+              onPress={() => setActiveTab(tab)}
+            >
+              <Text style={[styles.tabLabel, { color: active ? color : t.textMuted }]}>
+                {tab === 'expense' ? '📤  Expense' : '📥  Income'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+        {catList.length === 0 && (
+          <View style={styles.empty}>
+            <Text style={{ fontSize: 40, marginBottom: 12 }}>🏷️</Text>
+            <Text style={[styles.emptyText, { color: t.textMuted }]}>
+              No {activeTab} categories.{'\n'}Tap + to add one.
+            </Text>
+          </View>
+        )}
+
+        {catList.map((cat, index) => (
+          <View
+            key={cat.id}
+            style={[styles.catRow, { backgroundColor: t.card, borderColor: t.border }]}
+          >
+            {/* Reorder buttons */}
+            <View style={styles.reorderCol}>
+              <TouchableOpacity
+                onPress={() => moveUp(index)}
+                style={[styles.reorderBtn, { opacity: index === 0 ? 0.2 : 1 }]}
+              >
+                <Text style={[styles.reorderArrow, { color: t.textMuted }]}>▲</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => moveDown(index)}
+                style={[
+                  styles.reorderBtn,
+                  { opacity: index === catList.length - 1 ? 0.2 : 1 },
+                ]}
+              >
+                <Text style={[styles.reorderArrow, { color: t.textMuted }]}>▼</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Emoji bubble */}
+            <View style={[styles.emojiBubble, { backgroundColor: cat.color + '22' }]}>
+              <Text style={{ fontSize: 20 }}>{cat.emoji}</Text>
+            </View>
+
+            {/* Name + badge */}
+            <View style={styles.catInfo}>
+              <Text style={[styles.catName, { color: t.text }]}>{cat.name}</Text>
+              {cat.isDefault && (
+                <Text style={[styles.defaultBadge, { color: t.textMuted }]}>default</Text>
+              )}
+            </View>
+
+            {/* Color dot */}
+            <View style={[styles.colorDot, { backgroundColor: cat.color }]} />
+
+            {/* Edit */}
+            <TouchableOpacity style={styles.editBtn} onPress={() => openEdit(cat)}>
+              <Text style={{ fontSize: 14, color: t.textMuted }}>✏️</Text>
+            </TouchableOpacity>
+
+            {/* Delete */}
+            <TouchableOpacity style={styles.editBtn} onPress={() => confirmDelete(cat)}>
+              <Text style={{ fontSize: 14, color: Colors.expense }}>🗑️</Text>
+            </TouchableOpacity>
+          </View>
+        ))}
+
+        <View style={{ height: 32 }} />
+      </ScrollView>
+
+      {/* Add / Edit Modal */}
+      <Modal visible={modalVisible} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setModalVisible(false)}
+          />
+          <View style={[styles.modalSheet, { backgroundColor: t.surface }]}>
+            <View style={[styles.modalHandle, { backgroundColor: t.border }]} />
+            <Text style={[styles.modalTitle, { color: t.text }]}>
+              {editingId ? 'Edit Category' : `New ${activeTab === 'expense' ? 'Expense' : 'Income'} Category`}
+            </Text>
+
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {/* Preview */}
+              <View style={styles.previewRow}>
+                <View
+                  style={[
+                    styles.previewBubble,
+                    { backgroundColor: form.color + '22', borderColor: form.color },
+                  ]}
+                >
+                  <Text style={{ fontSize: 28 }}>{form.emoji}</Text>
+                </View>
+                <Text style={[styles.previewName, { color: t.text }]}>
+                  {form.name || 'Category Name'}
+                </Text>
+              </View>
+
+              {/* Name */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>NAME</Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  { backgroundColor: t.card, color: t.text, borderColor: t.border },
+                ]}
+                value={form.name}
+                onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
+                placeholder="e.g. Food & Dining"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Emoji */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>EMOJI</Text>
+              <View style={styles.emojiGrid}>
+                {COMMON_EMOJIS.map((e) => (
+                  <TouchableOpacity
+                    key={e}
+                    style={[
+                      styles.emojiCell,
+                      {
+                        backgroundColor:
+                          form.emoji === e ? form.color + '33' : t.card,
+                        borderColor: form.emoji === e ? form.color : t.border,
+                      },
+                    ]}
+                    onPress={() => setForm((f) => ({ ...f, emoji: e }))}
+                  >
+                    <Text style={{ fontSize: 20 }}>{e}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Color */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>COLOR</Text>
+              <View style={styles.colorGrid}>
+                {PRESET_COLORS.map((c) => (
+                  <TouchableOpacity
+                    key={c}
+                    style={[
+                      styles.colorCell,
+                      { backgroundColor: c },
+                      form.color === c && styles.colorCellSelected,
+                    ]}
+                    onPress={() => setForm((f) => ({ ...f, color: c }))}
+                  >
+                    {form.color === c && (
+                      <Text style={{ fontSize: 12, color: '#fff' }}>✓</Text>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <View style={{ height: 16 }} />
+            </ScrollView>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.cancelBtn, { borderColor: t.border }]}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={[styles.cancelBtnText, { color: t.textMuted }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveBtn} onPress={saveCategory}>
+                <Text style={styles.saveBtnText}>{editingId ? 'Save Changes' : 'Add Category'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    marginHorizontal: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 4,
+    marginBottom: 16,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    borderWidth: 1.5,
+  },
+  tabLabel: { fontSize: 13, fontWeight: '600' },
+  scroll: { paddingHorizontal: 20 },
+  empty: { alignItems: 'center', paddingVertical: 60 },
+  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
+  catRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 8,
+    gap: 10,
+  },
+  reorderCol: { gap: 2 },
+  reorderBtn: { padding: 2 },
+  reorderArrow: { fontSize: 10 },
+  emojiBubble: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catInfo: { flex: 1 },
+  catName: { fontSize: 14, fontWeight: '600' },
+  defaultBadge: { fontSize: 10, marginTop: 2 },
+  colorDot: { width: 10, height: 10, borderRadius: 5 },
+  editBtn: { padding: 4 },
+  // Modal
+  modalOverlay: { flex: 1 },
+  modalSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    maxHeight: '90%',
+  },
+  modalHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 20 },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 14,
+  },
+  previewBubble: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewName: { fontSize: 18, fontWeight: '600', flex: 1 },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    marginBottom: 8,
+    marginTop: 16,
+  },
+  input: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+  },
+  emojiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  emojiCell: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colorGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  colorCell: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colorCellSelected: {
+    borderWidth: 2.5,
+    borderColor: '#fff',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  cancelBtn: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  cancelBtnText: { fontSize: 15, fontWeight: '600' },
+  saveBtn: {
+    flex: 2,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    backgroundColor: Colors.primary,
+  },
+  saveBtnText: { fontSize: 15, fontWeight: '700', color: '#fff' },
+});

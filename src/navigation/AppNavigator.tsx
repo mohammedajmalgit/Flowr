@@ -10,6 +10,7 @@ import SplitScreen from '../screens/SplitScreen';
 import ForecastScreen from '../screens/ForecastScreen';
 import RecurringScreen from '../screens/RecurringScreen';
 import ReportsScreen from '../screens/ReportsScreen';
+import CategoriesScreen from '../screens/CategoriesScreen';
 import { Colors } from '../theme';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -56,6 +57,11 @@ export function AppNavigator() {
           name="Reports"
           component={ReportsScreen}
           options={{ headerShown: true, title: 'Reports', headerBackTitle: '' }}
+        />
+        <Stack.Screen
+          name="Categories"
+          component={CategoriesScreen}
+          options={{ headerShown: false }}
         />
       </Stack.Navigator>
     </NavigationContainer>

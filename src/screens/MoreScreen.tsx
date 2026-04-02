@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,9 +9,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
+import { getDb } from '../db/client';
+import { transactions } from '../db/schema';
+import { and, gte, lte } from 'drizzle-orm';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -23,16 +27,42 @@ const MENU_ITEMS: {
   color: string;
 }[] = [
   { id: 'Budget', label: 'Budgets', desc: 'Set category limits', emoji: '🎯', color: '#818CF8' },
-  { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', emoji: '🤝', color: '#34D399' },
-  { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', emoji: '📈', color: '#60A5FA' },
-  { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', emoji: '🔁', color: '#FBBF24' },
-  { id: 'Reports', label: 'Reports & Export', desc: 'PDF, CSV exports', emoji: '📊', color: '#F87171' },
-  { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#A78BFA' },
+  { id: 'Categories', label: 'Categories', desc: 'Manage income & expense', emoji: '🏷️', color: '#34D399' },
+  { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', emoji: '🤝', color: '#60A5FA' },
+  { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', emoji: '📈', color: '#FBBF24' },
+  { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', emoji: '🔁', color: '#F87171' },
+  { id: 'Reports', label: 'Reports & Export', desc: 'PDF, CSV exports', emoji: '📊', color: '#A78BFA' },
+  { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#8A8AA0' },
 ];
 
 export default function MoreScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
+  const [income, setIncome] = useState(0);
+  const [spent, setSpent] = useState(0);
+
+  const loadStats = useCallback(async () => {
+    const db = getDb();
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
+    const rows = await db
+      .select({ type: transactions.type, amount: transactions.amount })
+      .from(transactions)
+      .where(and(gte(transactions.date, start), lte(transactions.date, end)));
+
+    setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
+    setSpent(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+  }, []);
+
+  useFocusEffect(useCallback(() => { loadStats(); }, [loadStats]));
+
+  function fmt(n: number): string {
+    if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
+    if (n >= 1000) return `₹${(n / 1000).toFixed(1)}K`;
+    return `₹${n.toFixed(0)}`;
+  }
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -48,17 +78,17 @@ export default function MoreScreen() {
           <Text style={[styles.statsTitle, { color: t.textSecondary }]}>This Month at a Glance</Text>
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: Colors.income }]}>₹85K</Text>
+              <Text style={[styles.statValue, { color: Colors.income }]}>{fmt(income)}</Text>
               <Text style={[styles.statLabel, { color: t.textMuted }]}>Income</Text>
             </View>
             <View style={[styles.statDivider, { backgroundColor: t.border }]} />
             <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: Colors.expense }]}>₹32.4K</Text>
+              <Text style={[styles.statValue, { color: Colors.expense }]}>{fmt(spent)}</Text>
               <Text style={[styles.statLabel, { color: t.textMuted }]}>Spent</Text>
             </View>
             <View style={[styles.statDivider, { backgroundColor: t.border }]} />
             <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: Colors.primary }]}>₹52.6K</Text>
+              <Text style={[styles.statValue, { color: Colors.primary }]}>{fmt(Math.max(0, income - spent))}</Text>
               <Text style={[styles.statLabel, { color: t.textMuted }]}>Saved</Text>
             </View>
           </View>
