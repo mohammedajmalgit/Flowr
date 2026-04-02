@@ -13,10 +13,12 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts } from '../db/schema';
 import type { Account } from '../db/schema';
+import type { MainTabNav } from '../navigation/types';
 import { eq, asc } from 'drizzle-orm';
 
 type AccountType = 'savings' | 'cash' | 'wallet' | 'credit';
@@ -46,10 +48,41 @@ function genId(): string {
   return `acc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// Given a statement close day, compute last close, next close, and due date
+function computeCcCycle(
+  statementDay: number,
+  dueDateDay: number,
+): { lastClose: Date; nextClose: Date; dueDate: Date } {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+
+  // Last close: most recent past statementDay
+  let lastClose: Date;
+  if (now.getDate() >= statementDay) {
+    lastClose = new Date(y, m, statementDay);
+  } else {
+    lastClose = new Date(y, m - 1, statementDay);
+  }
+
+  // Next close: one month after lastClose
+  const nextClose = new Date(lastClose.getFullYear(), lastClose.getMonth() + 1, statementDay);
+
+  // Due date: dueDateDay in the month after nextClose
+  const dueDate = new Date(nextClose.getFullYear(), nextClose.getMonth() + 1, dueDateDay);
+
+  return { lastClose, nextClose, dueDate };
+}
+
+function shortDate(d: Date): string {
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
 type FormState = {
   name: string;
   type: AccountType;
   openingBalance: string;
+  accountNumber: string;
   creditLimit: string;
   statementDay: string;
   dueDateDay: string;
@@ -59,6 +92,7 @@ const emptyForm = (): FormState => ({
   name: '',
   type: 'savings',
   openingBalance: '0',
+  accountNumber: '',
   creditLimit: '',
   statementDay: '',
   dueDateDay: '',
@@ -66,6 +100,7 @@ const emptyForm = (): FormState => ({
 
 export default function AccountsScreen() {
   const t = useTheme();
+  const navigation = useNavigation<MainTabNav>();
   const [accountList, setAccountList] = useState<Account[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -97,6 +132,7 @@ export default function AccountsScreen() {
       name: acc.name,
       type: acc.type as AccountType,
       openingBalance: String(acc.openingBalance),
+      accountNumber: acc.accountNumber ?? '',
       creditLimit: acc.creditLimit != null ? String(acc.creditLimit) : '',
       statementDay: acc.statementDay != null ? String(acc.statementDay) : '',
       dueDateDay: acc.dueDateDay != null ? String(acc.dueDateDay) : '',
@@ -115,6 +151,7 @@ export default function AccountsScreen() {
     const openingBalance = parseFloat(form.openingBalance) || 0;
     const isCredit = form.type === 'credit';
     const balance = isCredit ? -openingBalance : openingBalance;
+    const accountNumber = form.accountNumber.trim().replace(/\D/g, '').slice(0, 4) || null;
 
     if (editingId) {
       await db
@@ -126,6 +163,7 @@ export default function AccountsScreen() {
           balance,
           icon: TYPE_ICONS[form.type],
           color: TYPE_COLORS[form.type],
+          accountNumber,
           creditLimit: isCredit ? (parseFloat(form.creditLimit) || null) : null,
           statementDay: isCredit ? (parseInt(form.statementDay, 10) || null) : null,
           dueDateDay: isCredit ? (parseInt(form.dueDateDay, 10) || null) : null,
@@ -142,6 +180,7 @@ export default function AccountsScreen() {
         currency: 'INR',
         color: TYPE_COLORS[form.type],
         icon: TYPE_ICONS[form.type],
+        accountNumber,
         creditLimit: isCredit ? (parseFloat(form.creditLimit) || null) : null,
         statementDay: isCredit ? (parseInt(form.statementDay, 10) || null) : null,
         dueDateDay: isCredit ? (parseInt(form.dueDateDay, 10) || null) : null,
@@ -231,6 +270,9 @@ export default function AccountsScreen() {
         {accountList.map((acc) => {
           const color = TYPE_COLORS[acc.type as AccountType] ?? '#8A8AA0';
           const isCredit = acc.type === 'credit';
+          const subtitle = acc.accountNumber
+            ? `····  ${acc.accountNumber}`
+            : acc.type.charAt(0).toUpperCase() + acc.type.slice(1);
           return (
             <TouchableOpacity
               key={acc.id}
@@ -245,8 +287,7 @@ export default function AccountsScreen() {
               <View style={styles.accountInfo}>
                 <Text style={[styles.accountName, { color: t.text }]}>{acc.name}</Text>
                 <Text style={[styles.accountBank, { color: t.textMuted }]}>
-                  {acc.type.charAt(0).toUpperCase() + acc.type.slice(1)}
-                  {'  ·  Hold to delete'}
+                  {subtitle}{'  ·  Hold to delete'}
                 </Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
@@ -263,12 +304,32 @@ export default function AccountsScreen() {
           );
         })}
 
-        {/* Credit Card Details (dynamic, one per credit account) */}
+        {/* Credit Card Details */}
         {creditAccounts.map((acc) => {
           const outstanding = Math.abs(acc.balance);
           const limit = acc.creditLimit ?? 0;
           const usedPct = limit > 0 ? Math.min(100, Math.round((outstanding / limit) * 100)) : 0;
           const minDue = Math.round(outstanding * 0.05);
+
+          let cycleLabel: string | null = null;
+          let dueDateLabel: string | null = null;
+          let daysUntilDue: number | null = null;
+          if (acc.statementDay && acc.dueDateDay) {
+            const { lastClose, nextClose, dueDate } = computeCcCycle(acc.statementDay, acc.dueDateDay);
+            cycleLabel = `${shortDate(lastClose)} – ${shortDate(nextClose)}`;
+            dueDateLabel = shortDate(dueDate);
+            daysUntilDue = Math.ceil((dueDate.getTime() - Date.now()) / 86400000);
+          }
+
+          const dueDateColor =
+            daysUntilDue == null
+              ? t.text
+              : daysUntilDue < 0
+              ? Colors.expense
+              : daysUntilDue <= 7
+              ? Colors.warning
+              : t.text;
+
           return (
             <View
               key={`cc_${acc.id}`}
@@ -289,12 +350,19 @@ export default function AccountsScreen() {
                   </Text>
                 </View>
                 <View style={styles.ccItem}>
-                  <Text style={[styles.ccLabel, { color: t.textMuted }]}>Due Day</Text>
-                  <Text style={[styles.ccValue, { color: t.text }]}>
-                    {acc.dueDateDay ? `Day ${acc.dueDateDay}` : '—'}
+                  <Text style={[styles.ccLabel, { color: t.textMuted }]}>Due</Text>
+                  <Text style={[styles.ccValue, { color: dueDateColor }]}>
+                    {dueDateLabel
+                      ? `${dueDateLabel}${daysUntilDue != null ? ` (${daysUntilDue}d)` : ''}`
+                      : '—'}
                   </Text>
                 </View>
               </View>
+              {cycleLabel && (
+                <Text style={[styles.ccCycle, { color: t.textMuted }]}>
+                  Statement: {cycleLabel}
+                </Text>
+              )}
               {limit > 0 && (
                 <>
                   <View style={[styles.ccProgressBg, { backgroundColor: t.surface }]}>
@@ -323,6 +391,7 @@ export default function AccountsScreen() {
             styles.transferBtn,
             { backgroundColor: Colors.primaryDim, borderColor: Colors.primary },
           ]}
+          onPress={() => navigation.navigate('AddTransaction', { preset: 'transfer' })}
         >
           <Text style={{ fontSize: 16, marginRight: 8 }}>⇄</Text>
           <Text style={[styles.transferLabel, { color: Colors.primary }]}>Fund Transfer</Text>
@@ -399,6 +468,25 @@ export default function AccountsScreen() {
                 }
                 placeholderTextColor={t.textMuted}
               />
+
+              {/* Last 4 digits (savings, wallet, credit only — skip for cash) */}
+              {form.type !== 'cash' && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: t.textMuted }]}>LAST 4 DIGITS</Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      { backgroundColor: t.card, color: t.text, borderColor: t.border },
+                    ]}
+                    value={form.accountNumber}
+                    onChangeText={(v) => setForm((f) => ({ ...f, accountNumber: v.replace(/\D/g, '').slice(0, 4) }))}
+                    placeholder="e.g. 4242"
+                    placeholderTextColor={t.textMuted}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                  />
+                </>
+              )}
 
               {/* Opening Balance / Outstanding */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>
@@ -551,10 +639,11 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   ccTitle: { fontSize: 14, fontWeight: '600', marginBottom: 12 },
-  ccRow: { flexDirection: 'row', marginBottom: 14 },
+  ccRow: { flexDirection: 'row', marginBottom: 10 },
   ccItem: { flex: 1 },
   ccLabel: { fontSize: 11, marginBottom: 3 },
-  ccValue: { fontSize: 15, fontWeight: '600' },
+  ccValue: { fontSize: 14, fontWeight: '600' },
+  ccCycle: { fontSize: 11, marginBottom: 10 },
   ccProgressBg: { height: 6, borderRadius: 3, marginBottom: 6, overflow: 'hidden' },
   ccProgressFill: { height: '100%', borderRadius: 3 },
   ccLimitRow: { flexDirection: 'row', justifyContent: 'space-between' },

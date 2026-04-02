@@ -2,7 +2,7 @@
 // Re-run `npx drizzle-kit generate` then paste new SQL below as the next entry.
 
 export const MIGRATIONS: string[] = [
-  // 0000_blushing_sersi
+  // 0000_blushing_sersi — initial schema
   `CREATE TABLE \`accounts\` (
 \`id\` text PRIMARY KEY NOT NULL,
 \`name\` text NOT NULL,
@@ -107,4 +107,7 @@ FOREIGN KEY (\`account_id\`) REFERENCES \`accounts\`(\`id\`) ON UPDATE no action
 FOREIGN KEY (\`to_account_id\`) REFERENCES \`accounts\`(\`id\`) ON UPDATE no action ON DELETE no action,
 FOREIGN KEY (\`recurring_id\`) REFERENCES \`recurring\`(\`id\`) ON UPDATE no action ON DELETE no action
 );`,
+
+  // 0001 — add account_number column to accounts
+  `ALTER TABLE \`accounts\` ADD COLUMN \`account_number\` text`,
 ];

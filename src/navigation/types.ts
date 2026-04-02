@@ -2,10 +2,22 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { CompositeNavigationProp } from '@react-navigation/native';
 
+export type EditTxParams = {
+  id: string;
+  type: string;
+  amount: number;
+  accountId: string;
+  toAccountId: string | null;
+  categoryId: string | null;
+  date: number; // timestamp ms
+  notes: string | null;
+  tags: string | null;
+};
+
 export type TabParamList = {
   Dashboard: undefined;
   Transactions: undefined;
-  AddTransaction: undefined;
+  AddTransaction: { edit?: EditTxParams; preset?: 'transfer' } | undefined;
   Accounts: undefined;
   More: undefined;
 };

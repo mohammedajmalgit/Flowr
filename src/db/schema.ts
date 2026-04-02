@@ -12,6 +12,8 @@ export const accounts = sqliteTable('accounts', {
   currency: text('currency').notNull().default('INR'),
   color: text('color').notNull().default('#4F6EF7'),
   icon: text('icon').notNull().default('🏦'),
+  // last 4 digits of account/card number for display (e.g. "4242")
+  accountNumber: text('account_number'),
   // credit-card fields
   statementDay: integer('statement_day'),   // day-of-month billing cycle closes
   dueDateDay: integer('due_date_day'),      // day-of-month payment due

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,53 +9,136 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
+import { getDb } from '../db/client';
+import { accounts, transactions, categories } from '../db/schema';
+import { eq, and, asc } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
+import type { TabParamList, EditTxParams } from '../navigation/types';
 
 type TxType = 'expense' | 'income' | 'transfer';
+type Nav = BottomTabNavigationProp<TabParamList>;
 
-const EXPENSE_CATEGORIES = [
-  { id: 'food', label: 'Food', emoji: '🍔' },
-  { id: 'transport', label: 'Transport', emoji: '🚗' },
-  { id: 'shopping', label: 'Shopping', emoji: '🛍️' },
-  { id: 'entertainment', label: 'Entertainment', emoji: '🎬' },
-  { id: 'health', label: 'Health', emoji: '💊' },
-  { id: 'bills', label: 'Bills', emoji: '📄' },
-  { id: 'education', label: 'Education', emoji: '📚' },
-  { id: 'other', label: 'Other', emoji: '✦' },
-];
-
-const INCOME_CATEGORIES = [
-  { id: 'salary', label: 'Salary', emoji: '💼' },
-  { id: 'freelance', label: 'Freelance', emoji: '💻' },
-  { id: 'investment', label: 'Investment', emoji: '📈' },
-  { id: 'gift', label: 'Gift', emoji: '🎁' },
-  { id: 'other', label: 'Other', emoji: '✦' },
-];
-
-const ACCOUNTS = [
-  { id: 'hdfc', label: 'HDFC Savings', emoji: '🏦' },
-  { id: 'cash', label: 'Cash', emoji: '💵' },
-  { id: 'phonepe', label: 'PhonePe', emoji: '📱' },
-  { id: 'axis', label: 'Axis Credit', emoji: '💳' },
-];
+type DbAccount = { id: string; name: string; icon: string; type: string };
+type DbCategory = { id: string; name: string; emoji: string };
 
 const CALC_KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
 
+function genId(): string {
+  return `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function fmtDate(d: Date): string {
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export default function AddTransactionScreen() {
   const t = useTheme();
-  const navigation = useNavigation();
+  const navigation = useNavigation<Nav>();
+  const route = useRoute();
+
   const [type, setType] = useState<TxType>('expense');
   const [amount, setAmount] = useState('0');
-  const [category, setCategory] = useState('');
-  const [account, setAccount] = useState('hdfc');
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [toAccountId, setToAccountId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [date, setDate] = useState(new Date());
   const [showCalc, setShowCalc] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [editTx, setEditTx] = useState<EditTxParams | null>(null);
 
-  const categories = type === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
-  const accentColor = type === 'income' ? Colors.income : Colors.expense;
+  const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
+  const [dbCategories, setDbCategories] = useState<DbCategory[]>([]);
+
+  const resetForm = useCallback(() => {
+    setType('expense');
+    setAmount('0');
+    setCategoryId(null);
+    setAccountId(null);
+    setToAccountId(null);
+    setNotes('');
+    setTagsInput('');
+    setDate(new Date());
+    setShowCalc(false);
+    setEditTx(null);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      const load = async () => {
+        // Read params inside the effect so we always get the latest values
+        const currentParams = (route.params ?? {}) as { edit?: EditTxParams; preset?: 'transfer' };
+        const db = getDb();
+
+        const accs = await db
+          .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type })
+          .from(accounts)
+          .where(eq(accounts.isArchived, false))
+          .orderBy(asc(accounts.createdAt));
+        setDbAccounts(accs);
+
+        if (currentParams.edit) {
+          const e = currentParams.edit;
+          setEditTx(e);
+          setType(e.type as TxType);
+          setAmount(String(e.amount));
+          setAccountId(e.accountId);
+          setToAccountId(e.toAccountId ?? null);
+          setCategoryId(e.categoryId ?? null);
+          setNotes(e.notes ?? '');
+          setTagsInput(e.tags ?? '');
+          setDate(new Date(e.date));
+
+          const catType: 'income' | 'expense' = e.type === 'income' ? 'income' : 'expense';
+          const cats = await db
+            .select({ id: categories.id, name: categories.name, emoji: categories.emoji })
+            .from(categories)
+            .where(eq(categories.type, catType))
+            .orderBy(asc(categories.sortOrder));
+          setDbCategories(cats);
+        } else {
+          if (currentParams.preset === 'transfer') {
+            setType('transfer');
+          } else {
+            resetForm();
+          }
+          const cats = await db
+            .select({ id: categories.id, name: categories.name, emoji: categories.emoji })
+            .from(categories)
+            .where(eq(categories.type, 'expense'))
+            .orderBy(asc(categories.sortOrder));
+          setDbCategories(cats);
+
+          if (accs.length > 0) setAccountId(accs[0].id);
+        }
+      };
+      load();
+    }, [route, navigation, resetForm]),
+  );
+
+  // Reload categories when type changes (not during edit prefill)
+  const onTypeChange = useCallback(
+    async (newType: TxType) => {
+      setType(newType);
+      setCategoryId(null);
+      const db = getDb();
+      const catType: 'income' | 'expense' = newType === 'income' ? 'income' : 'expense';
+    const cats = await db
+        .select({ id: categories.id, name: categories.name, emoji: categories.emoji })
+        .from(categories)
+        .where(eq(categories.type, catType))
+        .orderBy(asc(categories.sortOrder));
+      setDbCategories(cats);
+    },
+    [],
+  );
 
   function handleCalcKey(key: string) {
     if (key === '⌫') {
@@ -67,18 +150,159 @@ export default function AddTransactionScreen() {
     }
   }
 
+  function shiftDate(days: number) {
+    setDate((d) => {
+      const nd = new Date(d);
+      nd.setDate(nd.getDate() + days);
+      return nd;
+    });
+  }
+
+  const handleSave = async () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) {
+      Alert.alert('Invalid amount', 'Please enter a valid amount.');
+      return;
+    }
+    if (!accountId) {
+      Alert.alert('Required', 'Please select an account.');
+      return;
+    }
+    if (type === 'transfer') {
+      if (!toAccountId) {
+        Alert.alert('Required', 'Please select a destination account for transfer.');
+        return;
+      }
+      if (toAccountId === accountId) {
+        Alert.alert('Invalid', 'Source and destination accounts must be different.');
+        return;
+      }
+    }
+
+    setIsSaving(true);
+    try {
+      const db = getDb();
+      const now = new Date();
+      const tagsJson = tagsInput.trim()
+        ? JSON.stringify(
+            tagsInput
+              .split(/\s+/)
+              .map((t) => t.replace(/^#/, ''))
+              .filter(Boolean),
+          )
+        : null;
+
+      if (editTx) {
+        // 1. Reverse old balance effects
+        const oldType = editTx.type as TxType;
+        const oldAmt = editTx.amount;
+        if (oldType === 'expense') {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance + ${oldAmt}`, updatedAt: now })
+            .where(eq(accounts.id, editTx.accountId));
+        } else if (oldType === 'income') {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance - ${oldAmt}`, updatedAt: now })
+            .where(eq(accounts.id, editTx.accountId));
+        } else if (oldType === 'transfer' && editTx.toAccountId) {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance + ${oldAmt}`, updatedAt: now })
+            .where(eq(accounts.id, editTx.accountId));
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance - ${oldAmt}`, updatedAt: now })
+            .where(eq(accounts.id, editTx.toAccountId));
+        }
+
+        // 2. Update transaction row
+        await db
+          .update(transactions)
+          .set({
+            type,
+            amount: amt,
+            accountId,
+            toAccountId: type === 'transfer' ? toAccountId : null,
+            categoryId: type !== 'transfer' ? categoryId : null,
+            date,
+            notes: notes.trim() || null,
+            tags: tagsJson,
+            updatedAt: now,
+          })
+          .where(eq(transactions.id, editTx.id));
+      } else {
+        // Insert new transaction
+        await db.insert(transactions).values({
+          id: genId(),
+          type,
+          amount: amt,
+          accountId,
+          toAccountId: type === 'transfer' ? toAccountId : null,
+          categoryId: type !== 'transfer' ? categoryId : null,
+          date,
+          notes: notes.trim() || null,
+          tags: tagsJson,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      // Apply new balance effects
+      if (type === 'expense') {
+        await db
+          .update(accounts)
+          .set({ balance: sql`balance - ${amt}`, updatedAt: now })
+          .where(eq(accounts.id, accountId));
+      } else if (type === 'income') {
+        await db
+          .update(accounts)
+          .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+          .where(eq(accounts.id, accountId));
+      } else if (type === 'transfer' && toAccountId) {
+        await db
+          .update(accounts)
+          .set({ balance: sql`balance - ${amt}`, updatedAt: now })
+          .where(eq(accounts.id, accountId));
+        await db
+          .update(accounts)
+          .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+          .where(eq(accounts.id, toAccountId));
+      }
+
+      resetForm();
+      navigation.setParams({ edit: undefined, preset: undefined } as any);
+      navigation.navigate('Transactions', undefined);
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save transaction. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const accentColor = type === 'income' ? Colors.income : type === 'transfer' ? Colors.primary : Colors.expense;
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
       <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={[styles.cancelBtn, { color: t.textSecondary }]}>Cancel</Text>
+        <TouchableOpacity
+          onPress={() => {
+            resetForm();
+            navigation.setParams({ edit: undefined, preset: undefined } as any);
+            navigation.navigate('Dashboard', undefined);
+          }}
+        >
+          <Text style={[styles.headerBtn, { color: t.textSecondary }]}>Cancel</Text>
         </TouchableOpacity>
-        <Text style={[styles.title, { color: t.text }]}>Add</Text>
-        <TouchableOpacity>
-          <Text style={[styles.saveBtn, { color: Colors.primary }]}>Save</Text>
+        <Text style={[styles.title, { color: t.text }]}>{editTx ? 'Edit' : 'Add'}</Text>
+        <TouchableOpacity onPress={handleSave} disabled={isSaving}>
+          <Text style={[styles.headerBtn, { color: Colors.primary, fontWeight: '700' }]}>
+            {isSaving ? 'Saving…' : 'Save'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -94,14 +318,9 @@ export default function AddTransactionScreen() {
                   tp === 'income' ? Colors.income : tp === 'expense' ? Colors.expense : Colors.primary,
               },
             ]}
-            onPress={() => setType(tp)}
+            onPress={() => onTypeChange(tp)}
           >
-            <Text
-              style={[
-                styles.typeLabel,
-                { color: type === tp ? '#fff' : t.textSecondary },
-              ]}
-            >
+            <Text style={[styles.typeLabel, { color: type === tp ? '#fff' : t.textSecondary }]}>
               {tp.charAt(0).toUpperCase() + tp.slice(1)}
             </Text>
           </TouchableOpacity>
@@ -109,7 +328,7 @@ export default function AddTransactionScreen() {
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           {/* Amount */}
           <TouchableOpacity
             style={[styles.amountBox, { backgroundColor: t.card, borderColor: t.border }]}
@@ -138,65 +357,141 @@ export default function AddTransactionScreen() {
             </View>
           )}
 
-          {/* Category */}
+          {/* Category (not for transfer) */}
           {type !== 'transfer' && (
             <>
               <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Category</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
-                {categories.map((cat) => (
-                  <TouchableOpacity
-                    key={cat.id}
-                    style={[
-                      styles.catChip,
-                      {
-                        backgroundColor: category === cat.id ? Colors.primaryDim : t.card,
-                        borderColor: category === cat.id ? Colors.primary : t.border,
-                      },
-                    ]}
-                    onPress={() => setCategory(cat.id)}
-                  >
-                    <Text style={{ fontSize: 20, marginBottom: 4 }}>{cat.emoji}</Text>
-                    <Text
+              {dbCategories.length === 0 ? (
+                <Text style={[styles.emptyHint, { color: t.textMuted }]}>
+                  No categories yet — add some in More › Categories.
+                </Text>
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                  {dbCategories.map((cat) => (
+                    <TouchableOpacity
+                      key={cat.id}
                       style={[
-                        styles.catLabel,
-                        { color: category === cat.id ? Colors.primary : t.textSecondary },
+                        styles.catChip,
+                        {
+                          backgroundColor: categoryId === cat.id ? Colors.primaryDim : t.card,
+                          borderColor: categoryId === cat.id ? Colors.primary : t.border,
+                        },
                       ]}
+                      onPress={() => setCategoryId(cat.id)}
                     >
-                      {cat.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text style={{ fontSize: 20, marginBottom: 4 }}>{cat.emoji}</Text>
+                      <Text
+                        style={[
+                          styles.catLabel,
+                          { color: categoryId === cat.id ? Colors.primary : t.textSecondary },
+                        ]}
+                      >
+                        {cat.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </>
+          )}
+
+          {/* Account (From) */}
+          <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>
+            {type === 'transfer' ? 'From Account' : 'Account'}
+          </Text>
+          {dbAccounts.length === 0 ? (
+            <Text style={[styles.emptyHint, { color: t.textMuted }]}>
+              No accounts — add one in the Accounts tab.
+            </Text>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+              {dbAccounts.map((acc) => (
+                <TouchableOpacity
+                  key={acc.id}
+                  style={[
+                    styles.accChip,
+                    {
+                      backgroundColor: accountId === acc.id ? Colors.primaryDim : t.card,
+                      borderColor: accountId === acc.id ? Colors.primary : t.border,
+                    },
+                  ]}
+                  onPress={() => setAccountId(acc.id)}
+                >
+                  <Text style={{ fontSize: 16, marginRight: 6 }}>{acc.icon}</Text>
+                  <Text
+                    style={[
+                      styles.accLabel,
+                      { color: accountId === acc.id ? Colors.primary : t.textSecondary },
+                    ]}
+                  >
+                    {acc.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+
+          {/* To Account (transfer only) */}
+          {type === 'transfer' && (
+            <>
+              <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>To Account</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
+                {dbAccounts
+                  .filter((a) => a.id !== accountId)
+                  .map((acc) => (
+                    <TouchableOpacity
+                      key={acc.id}
+                      style={[
+                        styles.accChip,
+                        {
+                          backgroundColor: toAccountId === acc.id ? Colors.primaryDim : t.card,
+                          borderColor: toAccountId === acc.id ? Colors.primary : t.border,
+                        },
+                      ]}
+                      onPress={() => setToAccountId(acc.id)}
+                    >
+                      <Text style={{ fontSize: 16, marginRight: 6 }}>{acc.icon}</Text>
+                      <Text
+                        style={[
+                          styles.accLabel,
+                          { color: toAccountId === acc.id ? Colors.primary : t.textSecondary },
+                        ]}
+                      >
+                        {acc.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
               </ScrollView>
             </>
           )}
 
-          {/* Account */}
-          <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Account</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
-            {ACCOUNTS.map((acc) => (
-              <TouchableOpacity
-                key={acc.id}
+          {/* Date */}
+          <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Date</Text>
+          <View style={[styles.dateRow, { backgroundColor: t.card, borderColor: t.border }]}>
+            <TouchableOpacity onPress={() => shiftDate(-1)} style={styles.dateArrow}>
+              <Text style={[styles.dateArrowText, { color: Colors.primary }]}>‹</Text>
+            </TouchableOpacity>
+            <Text style={[styles.dateValue, { color: t.text }]}>{fmtDate(date)}</Text>
+            <TouchableOpacity
+              onPress={() => shiftDate(1)}
+              style={styles.dateArrow}
+              disabled={date.toDateString() === new Date().toDateString()}
+            >
+              <Text
                 style={[
-                  styles.accChip,
+                  styles.dateArrowText,
                   {
-                    backgroundColor: account === acc.id ? Colors.primaryDim : t.card,
-                    borderColor: account === acc.id ? Colors.primary : t.border,
+                    color:
+                      date.toDateString() === new Date().toDateString()
+                        ? t.textMuted
+                        : Colors.primary,
                   },
                 ]}
-                onPress={() => setAccount(acc.id)}
               >
-                <Text style={{ fontSize: 18, marginRight: 6 }}>{acc.emoji}</Text>
-                <Text
-                  style={[
-                    styles.accLabel,
-                    { color: account === acc.id ? Colors.primary : t.textSecondary },
-                  ]}
-                >
-                  {acc.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+                ›
+              </Text>
+            </TouchableOpacity>
+          </View>
 
           {/* Notes */}
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Notes</Text>
@@ -209,18 +504,14 @@ export default function AddTransactionScreen() {
             multiline
           />
 
-          {/* Date */}
-          <View style={[styles.dateRow, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={[styles.dateLabel, { color: t.textSecondary }]}>Date</Text>
-            <Text style={[styles.dateValue, { color: t.text }]}>Today, Jun 7</Text>
-          </View>
-
           {/* Tags */}
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Tags</Text>
           <TextInput
             style={[styles.notesInput, { backgroundColor: t.card, borderColor: t.border, color: t.text }]}
             placeholder="#work  #travel  #home…"
             placeholderTextColor={t.textMuted}
+            value={tagsInput}
+            onChangeText={setTagsInput}
           />
 
           <View style={{ height: 32 }} />
@@ -239,9 +530,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 14,
   },
-  cancelBtn: { fontSize: 16 },
+  headerBtn: { fontSize: 16 },
   title: { fontSize: 17, fontWeight: '600' },
-  saveBtn: { fontSize: 16, fontWeight: '600' },
   typeRow: {
     flexDirection: 'row',
     marginHorizontal: 20,
@@ -278,8 +568,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   calcKeyText: { fontSize: 20, fontWeight: '400' },
-  fieldLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
-  catScroll: { marginHorizontal: -20, paddingHorizontal: 20, marginBottom: 20 },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 10,
+  },
+  chipScroll: { marginHorizontal: -20, paddingHorizontal: 20, marginBottom: 20 },
   catChip: {
     width: 76,
     paddingVertical: 10,
@@ -299,6 +595,18 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   accLabel: { fontSize: 13, fontWeight: '500' },
+  dateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 20,
+    overflow: 'hidden',
+  },
+  dateArrow: { paddingHorizontal: 18, paddingVertical: 14 },
+  dateArrowText: { fontSize: 22, fontWeight: '300' },
+  dateValue: { fontSize: 15, fontWeight: '500' },
   notesInput: {
     borderRadius: 12,
     borderWidth: 1,
@@ -307,16 +615,5 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     minHeight: 56,
   },
-  dateRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    marginBottom: 20,
-  },
-  dateLabel: { fontSize: 14 },
-  dateValue: { fontSize: 14, fontWeight: '500' },
+  emptyHint: { fontSize: 13, marginBottom: 20, fontStyle: 'italic' },
 });

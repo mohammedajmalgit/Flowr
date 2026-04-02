@@ -7,13 +7,20 @@ import {
   TextInput,
   StyleSheet,
   StatusBar,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts, transactions, categories } from '../db/schema';
 import { eq, and, gte, lte, desc } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
+import type { TabParamList } from '../navigation/types';
+
+type Nav = BottomTabNavigationProp<TabParamList>;
+type FilterType = 'all' | 'income' | 'expense' | 'transfer';
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
@@ -35,7 +42,6 @@ function fmtGroupDate(date: Date): string {
   });
 }
 
-// Generate last 6 calendar months
 function getMonths() {
   const now = new Date();
   return Array.from({ length: 6 }, (_, i) => {
@@ -54,20 +60,28 @@ type TxRow = {
   amount: number;
   date: Date;
   notes: string | null;
+  tags: string | null;
   catName: string | null;
   catEmoji: string | null;
   accName: string | null;
+  accountId: string;
+  categoryId: string | null;
+  toAccountId: string | null;
 };
 
 export default function TransactionsScreen() {
   const t = useTheme();
+  const navigation = useNavigation<Nav>();
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [filterType, setFilterType] = useState<FilterType>('all');
   const months = useMemo(() => getMonths(), []);
-  const [selectedIdx, setSelectedIdx] = useState(5); // current month
+  const [selectedIdx, setSelectedIdx] = useState(5);
   const [txList, setTxList] = useState<TxRow[]>([]);
   const [income, setIncome] = useState(0);
   const [expense, setExpense] = useState(0);
+  // Map of toAccountId → account name for transfer display
+  const [accNameMap, setAccNameMap] = useState<Map<string, string>>(new Map());
 
   const loadData = useCallback(async () => {
     const db = getDb();
@@ -82,9 +96,13 @@ export default function TransactionsScreen() {
         amount: transactions.amount,
         date: transactions.date,
         notes: transactions.notes,
+        tags: transactions.tags,
         catName: categories.name,
         catEmoji: categories.emoji,
         accName: accounts.name,
+        accountId: transactions.accountId,
+        categoryId: transactions.categoryId,
+        toAccountId: transactions.toAccountId,
       })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
@@ -95,21 +113,84 @@ export default function TransactionsScreen() {
     setTxList(rows as TxRow[]);
     setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
     setExpense(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+
+    // Build a map of accountId → name for toAccountId lookups
+    const allAccs = await db.select({ id: accounts.id, name: accounts.name }).from(accounts);
+    setAccNameMap(new Map(allAccs.map((a) => [a.id, a.name])));
   }, [selectedIdx, months]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
-  // Filter by search query
-  const filtered = search.trim()
-    ? txList.filter(
-        (tx) =>
-          (tx.catName ?? '').toLowerCase().includes(search.toLowerCase()) ||
-          (tx.notes ?? '').toLowerCase().includes(search.toLowerCase()) ||
-          (tx.accName ?? '').toLowerCase().includes(search.toLowerCase()),
-      )
-    : txList;
+  const deleteTx = useCallback(async (tx: TxRow) => {
+    Alert.alert('Delete Transaction', 'Delete this transaction? The account balance will be reversed.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const db = getDb();
+          const now = new Date();
+          // Reverse balance
+          if (tx.type === 'expense') {
+            await db
+              .update(accounts)
+              .set({ balance: sql`balance + ${tx.amount}`, updatedAt: now })
+              .where(eq(accounts.id, tx.accountId));
+          } else if (tx.type === 'income') {
+            await db
+              .update(accounts)
+              .set({ balance: sql`balance - ${tx.amount}`, updatedAt: now })
+              .where(eq(accounts.id, tx.accountId));
+          } else if (tx.type === 'transfer' && tx.toAccountId) {
+            await db
+              .update(accounts)
+              .set({ balance: sql`balance + ${tx.amount}`, updatedAt: now })
+              .where(eq(accounts.id, tx.accountId));
+            await db
+              .update(accounts)
+              .set({ balance: sql`balance - ${tx.amount}`, updatedAt: now })
+              .where(eq(accounts.id, tx.toAccountId));
+          }
+          await db.delete(transactions).where(eq(transactions.id, tx.id));
+          loadData();
+        },
+      },
+    ]);
+  }, [loadData]);
 
-  // Group by date
+  const openEdit = useCallback((tx: TxRow) => {
+    navigation.navigate('AddTransaction', {
+      edit: {
+        id: tx.id,
+        type: tx.type,
+        amount: tx.amount,
+        accountId: tx.accountId,
+        toAccountId: tx.toAccountId,
+        categoryId: tx.categoryId,
+        date: tx.date.getTime(),
+        notes: tx.notes,
+        tags: tx.tags,
+      },
+    });
+  }, [navigation]);
+
+  const filtered = useMemo(() => {
+    let list = txList;
+    if (filterType !== 'all') {
+      list = list.filter((tx) => tx.type === filterType);
+    }
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      list = list.filter(
+        (tx) =>
+          (tx.catName ?? '').toLowerCase().includes(q) ||
+          (tx.notes ?? '').toLowerCase().includes(q) ||
+          (tx.accName ?? '').toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [txList, filterType, search]);
+
   const groups = useMemo(() => {
     const map = new Map<string, TxRow[]>();
     for (const tx of filtered) {
@@ -123,6 +204,13 @@ export default function TransactionsScreen() {
       items,
     }));
   }, [filtered]);
+
+  const FILTERS: { key: FilterType; label: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'income', label: 'Income' },
+    { key: 'expense', label: 'Expense' },
+    { key: 'transfer', label: 'Transfer' },
+  ];
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -146,9 +234,7 @@ export default function TransactionsScreen() {
 
       {/* Search Bar */}
       {showSearch && (
-        <View
-          style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}
-        >
+        <View style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}>
           <Text style={{ fontSize: 16, marginRight: 8 }}>🔍</Text>
           <TextInput
             style={[styles.searchInput, { color: t.text }]}
@@ -217,6 +303,37 @@ export default function TransactionsScreen() {
         </View>
       </View>
 
+      {/* Filter bar */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroll}
+        contentContainerStyle={{ paddingHorizontal: 20 }}
+      >
+        {FILTERS.map((f) => (
+          <TouchableOpacity
+            key={f.key}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: filterType === f.key ? Colors.primary : t.card,
+                borderColor: filterType === f.key ? Colors.primary : t.border,
+              },
+            ]}
+            onPress={() => setFilterType(f.key)}
+          >
+            <Text
+              style={[
+                styles.filterLabel,
+                { color: filterType === f.key ? '#fff' : t.textSecondary },
+              ]}
+            >
+              {f.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {groups.length === 0 ? (
           <View style={styles.empty}>
@@ -232,45 +349,55 @@ export default function TransactionsScreen() {
               <View
                 style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}
               >
-                {group.items.map((tx, i) => (
-                  <TouchableOpacity
-                    key={tx.id}
-                    style={[
-                      styles.txRow,
-                      i < group.items.length - 1 && {
-                        borderBottomWidth: 1,
-                        borderBottomColor: t.border,
-                      },
-                    ]}
-                    activeOpacity={0.7}
-                  >
-                    <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
-                      <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? '💰'}</Text>
-                    </View>
-                    <View style={styles.txInfo}>
-                      <Text style={[styles.txLabel, { color: t.text }]}>
-                        {tx.catName ?? (tx.type === 'transfer' ? 'Transfer' : 'Uncategorized')}
-                      </Text>
-                      <Text style={[styles.txMeta, { color: t.textMuted }]}>
-                        {tx.accName ?? '—'}
-                        {tx.notes ? '  ·  ' + tx.notes : ''}
-                      </Text>
-                    </View>
-                    <Text
+                {group.items.map((tx, i) => {
+                  const isTransfer = tx.type === 'transfer';
+                  const amountColor = isTransfer
+                    ? Colors.primary
+                    : tx.type === 'income'
+                    ? Colors.income
+                    : Colors.expense;
+                  const toAccName = tx.toAccountId ? accNameMap.get(tx.toAccountId) : null;
+                  const label = isTransfer
+                    ? 'Transfer'
+                    : tx.catName ?? (tx.type === 'income' ? 'Income' : 'Uncategorized');
+                  const emoji = isTransfer ? '⇄' : tx.catEmoji ?? '💰';
+                  const metaLine = isTransfer
+                    ? `${tx.accName ?? '—'} → ${toAccName ?? '—'}`
+                    : `${tx.accName ?? '—'}${tx.notes ? '  ·  ' + tx.notes : ''}`;
+
+                  return (
+                    <TouchableOpacity
+                      key={tx.id}
                       style={[
-                        styles.txAmount,
-                        { color: tx.type === 'income' ? Colors.income : Colors.expense },
+                        styles.txRow,
+                        i < group.items.length - 1 && {
+                          borderBottomWidth: 1,
+                          borderBottomColor: t.border,
+                        },
                       ]}
+                      activeOpacity={0.7}
+                      onPress={() => openEdit(tx)}
+                      onLongPress={() => deleteTx(tx)}
                     >
-                      {tx.type === 'income' ? '+' : '−'}
-                      {fmt(tx.amount)}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
+                        <Text style={{ fontSize: 18 }}>{emoji}</Text>
+                      </View>
+                      <View style={styles.txInfo}>
+                        <Text style={[styles.txLabel, { color: t.text }]}>{label}</Text>
+                        <Text style={[styles.txMeta, { color: t.textMuted }]}>{metaLine}</Text>
+                      </View>
+                      <Text style={[styles.txAmount, { color: amountColor }]}>
+                        {isTransfer ? '⇄ ' : tx.type === 'income' ? '+' : '−'}
+                        {fmt(tx.amount)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
           ))
         )}
+        <Text style={[styles.hint, { color: t.textMuted }]}>Tap to edit · Hold to delete</Text>
         <View style={{ height: 24 }} />
       </ScrollView>
     </SafeAreaView>
@@ -321,12 +448,21 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     borderRadius: 14,
     padding: 14,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   summaryItem: { flex: 1, alignItems: 'center' },
   summaryLabel: { fontSize: 11, marginBottom: 3 },
   summaryValue: { fontSize: 15, fontWeight: '700' },
   summaryDivider: { width: 1, marginVertical: 4 },
+  filterScroll: { marginBottom: 14 },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 20,
+    marginRight: 8,
+    borderWidth: 1,
+  },
+  filterLabel: { fontSize: 13, fontWeight: '500' },
   scroll: { paddingHorizontal: 20 },
   empty: { alignItems: 'center', paddingVertical: 60 },
   emptyText: { fontSize: 14, textAlign: 'center' },
@@ -352,4 +488,5 @@ const styles = StyleSheet.create({
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },
   txAmount: { fontSize: 15, fontWeight: '600' },
+  hint: { fontSize: 11, textAlign: 'center', marginBottom: 12 },
 });
