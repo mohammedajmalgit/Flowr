@@ -5,11 +5,11 @@ import { useTheme, Colors } from '../theme';
 type Tab = 'Recurring' | 'EMIs';
 
 const RECURRING = [
-  { id: '1', label: 'Rent', amount: 18000, freq: 'Monthly', next: 'Jul 1', emoji: '🏠', account: 'HDFC' },
+  { id: '1', label: 'Rent', amount: 18000, freq: 'Monthly', next: 'Jul 1', emoji: '🏠', account: 'Federal' },
   { id: '2', label: 'Netflix', amount: 649, freq: 'Monthly', next: 'Jun 14', emoji: '🎬', account: 'Axis CC' },
   { id: '3', label: 'Spotify', amount: 119, freq: 'Monthly', next: 'Jun 21', emoji: '🎵', account: 'Axis CC' },
   { id: '4', label: 'Gym', amount: 2000, freq: 'Monthly', next: 'Jul 1', emoji: '🏋️', account: 'Cash' },
-  { id: '5', label: 'Salary', amount: 85000, freq: 'Monthly', next: 'Jul 1', emoji: '💼', account: 'HDFC', isIncome: true },
+  { id: '5', label: 'Salary', amount: 85000, freq: 'Monthly', next: 'Jul 1', emoji: '💼', account: 'Federal', isIncome: true },
 ];
 
 const EMIS = [

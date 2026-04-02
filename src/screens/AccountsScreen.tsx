@@ -325,10 +325,10 @@ export default function AccountsScreen() {
             daysUntilDue == null
               ? t.text
               : daysUntilDue < 0
-              ? Colors.expense
-              : daysUntilDue <= 7
-              ? Colors.warning
-              : t.text;
+                ? Colors.expense
+                : daysUntilDue <= 7
+                  ? Colors.warning
+                  : t.text;
 
           return (
             <View
@@ -459,12 +459,12 @@ export default function AccountsScreen() {
                 onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
                 placeholder={
                   form.type === 'savings'
-                    ? 'e.g. HDFC Savings'
+                    ? 'e.g. Bank Savings'
                     : form.type === 'credit'
-                    ? 'e.g. Axis Credit Card'
-                    : form.type === 'wallet'
-                    ? 'e.g. PhonePe Wallet'
-                    : 'e.g. Cash'
+                      ? 'e.g. Axis Credit Card'
+                      : form.type === 'wallet'
+                        ? 'e.g. PhonePe Wallet'
+                        : 'e.g. Cash'
                 }
                 placeholderTextColor={t.textMuted}
               />

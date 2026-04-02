@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   StatusBar,
   Alert,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -20,136 +21,256 @@ import { sql } from 'drizzle-orm';
 import type { TabParamList } from '../navigation/types';
 
 type Nav = BottomTabNavigationProp<TabParamList>;
+type Tab = 'day' | 'week' | 'month' | 'year' | 'period';
 type FilterType = 'all' | 'income' | 'expense' | 'transfer';
+type SortOrder = 'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc';
 
+const SORT_LABELS: Record<SortOrder, string> = {
+  'date-desc': 'Date ↓', 'date-asc': 'Date ↑',
+  'amount-desc': 'Amt ↓', 'amount-asc': 'Amt ↑',
+};
+const SORT_OPTIONS: { key: SortOrder; label: string; desc: string }[] = [
+  { key: 'date-desc', label: 'Date ↓', desc: 'Newest first' },
+  { key: 'date-asc', label: 'Date ↑', desc: 'Oldest first' },
+  { key: 'amount-desc', label: 'Amt ↓', desc: 'Highest first' },
+  { key: 'amount-asc', label: 'Amt ↑', desc: 'Lowest first' },
+];
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'day', label: 'Day' },
+  { key: 'week', label: 'Week' },
+  { key: 'month', label: 'Month' },
+  { key: 'year', label: 'Year' },
+  { key: 'period', label: 'Period' },
+];
+const TYPE_FILTERS: { key: FilterType; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'income', label: 'Income' },
+  { key: 'expense', label: 'Expense' },
+  { key: 'transfer', label: 'Transfer' },
+];
+
+// ── helpers ────────────────────────────────────────────────────────────────
+
+function startOf(d: Date): Date {
+  const n = new Date(d); n.setHours(0, 0, 0, 0); return n;
+}
+function endOf(d: Date): Date {
+  const n = new Date(d); n.setHours(23, 59, 59, 999); return n;
+}
+function shiftDate(d: Date, days: number): Date {
+  const n = new Date(d); n.setDate(n.getDate() + days); return n;
+}
+function weekBounds(d: Date): { mon: Date; sun: Date } {
+  const dow = d.getDay(); // 0=Sun
+  const mon = new Date(d);
+  mon.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1));
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() + 6);
+  return { mon, sun };
+}
+function getRange(tab: Tab, cursor: Date, pFrom: Date, pTo: Date): { start: Date; end: Date } | null {
+  switch (tab) {
+    case 'day':
+      return { start: startOf(cursor), end: endOf(cursor) };
+    case 'week': {
+      const { mon, sun } = weekBounds(cursor);
+      return { start: startOf(mon), end: endOf(sun) };
+    }
+    case 'month':
+      return {
+        start: new Date(cursor.getFullYear(), cursor.getMonth(), 1),
+        end: new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0, 23, 59, 59),
+      };
+    case 'year':
+      return {
+        start: new Date(cursor.getFullYear(), 0, 1),
+        end: new Date(cursor.getFullYear(), 11, 31, 23, 59, 59),
+      };
+    case 'period': {
+      const s = startOf(pFrom), e = endOf(pTo);
+      return s <= e ? { start: s, end: e } : null;
+    }
+  }
+}
+function getNavLabel(tab: Tab, cursor: Date): string {
+  const today = new Date();
+  switch (tab) {
+    case 'day': {
+      if (cursor.toDateString() === today.toDateString()) return 'Today';
+      const yest = shiftDate(today, -1);
+      if (cursor.toDateString() === yest.toDateString()) return 'Yesterday';
+      return cursor.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    }
+    case 'week': {
+      const { mon, sun } = weekBounds(cursor);
+      const { mon: thisMon } = weekBounds(today);
+      if (mon.toDateString() === thisMon.toDateString()) return 'This Week';
+      const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
+      return `${mon.toLocaleDateString('en-IN', opts)} – ${sun.toLocaleDateString('en-IN', opts)}`;
+    }
+    case 'month':
+      return cursor.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    case 'year':
+      return String(cursor.getFullYear());
+    case 'period':
+      return '';
+  }
+}
+function fmtShort(d: Date): string {
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
 function fmt(n: number): string {
   const abs = Math.abs(n);
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
   if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
   return `₹${abs.toFixed(0)}`;
 }
-
 function fmtGroupDate(date: Date): string {
   const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
   if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString('en-IN', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
+  const yest = shiftDate(today, -1);
+  if (date.toDateString() === yest.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
-function getMonths() {
-  const now = new Date();
-  return Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
-    return {
-      label: d.toLocaleString('en-IN', { month: 'short' }),
-      year: d.getFullYear(),
-      month: d.getMonth(),
-    };
-  });
-}
+// ── types ──────────────────────────────────────────────────────────────────
 
 type TxRow = {
-  id: string;
-  type: string;
-  amount: number;
-  date: Date;
-  notes: string | null;
-  tags: string | null;
-  catName: string | null;
-  catEmoji: string | null;
-  accName: string | null;
-  accountId: string;
-  categoryId: string | null;
-  toAccountId: string | null;
+  id: string; type: string; amount: number; date: Date;
+  notes: string | null; tags: string | null;
+  catName: string | null; catEmoji: string | null; accName: string | null;
+  accountId: string; categoryId: string | null; toAccountId: string | null;
 };
+
+// ── component ──────────────────────────────────────────────────────────────
 
 export default function TransactionsScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
+
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [filterType, setFilterType] = useState<FilterType>('all');
-  const months = useMemo(() => getMonths(), []);
-  const [selectedIdx, setSelectedIdx] = useState(5);
+  const [sortOrder, setSortOrder] = useState<SortOrder>('date-desc');
+
+  const [activeTab, setActiveTab] = useState<Tab>('month');
+  const [cursor, setCursor] = useState(() => new Date()); // reference date for day/week/month/year
+  const [periodFrom, setPeriodFrom] = useState(() => {
+    const d = new Date(); d.setDate(1); return d; // start of current month
+  });
+  const [periodTo, setPeriodTo] = useState(() => new Date());
+
   const [txList, setTxList] = useState<TxRow[]>([]);
   const [income, setIncome] = useState(0);
   const [expense, setExpense] = useState(0);
-  // Map of toAccountId → account name for transfer display
   const [accNameMap, setAccNameMap] = useState<Map<string, string>>(new Map());
 
-  const loadData = useCallback(async () => {
-    const db = getDb();
-    const sel = months[selectedIdx];
-    const start = new Date(sel.year, sel.month, 1);
-    const end = new Date(sel.year, sel.month + 1, 0, 23, 59, 59);
+  const [showSortModal, setShowSortModal] = useState(false);
+  const [editingPeriod, setEditingPeriod] = useState<'from' | 'to' | null>(null);
+  const [periodInputText, setPeriodInputText] = useState('');
 
+  const dateRange = useMemo(
+    () => getRange(activeTab, cursor, periodFrom, periodTo),
+    [activeTab, cursor, periodFrom, periodTo],
+  );
+
+  const loadData = useCallback(async () => {
+    if (!dateRange) return;
+    const db = getDb();
     const rows = await db
       .select({
-        id: transactions.id,
-        type: transactions.type,
-        amount: transactions.amount,
-        date: transactions.date,
-        notes: transactions.notes,
-        tags: transactions.tags,
-        catName: categories.name,
-        catEmoji: categories.emoji,
-        accName: accounts.name,
-        accountId: transactions.accountId,
-        categoryId: transactions.categoryId,
+        id: transactions.id, type: transactions.type, amount: transactions.amount,
+        date: transactions.date, notes: transactions.notes, tags: transactions.tags,
+        catName: categories.name, catEmoji: categories.emoji, accName: accounts.name,
+        accountId: transactions.accountId, categoryId: transactions.categoryId,
         toAccountId: transactions.toAccountId,
       })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-      .where(and(gte(transactions.date, start), lte(transactions.date, end)))
+      .where(and(gte(transactions.date, dateRange.start), lte(transactions.date, dateRange.end)))
       .orderBy(desc(transactions.date));
 
     setTxList(rows as TxRow[]);
     setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
     setExpense(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
 
-    // Build a map of accountId → name for toAccountId lookups
     const allAccs = await db.select({ id: accounts.id, name: accounts.name }).from(accounts);
     setAccNameMap(new Map(allAccs.map((a) => [a.id, a.name])));
-  }, [selectedIdx, months]);
+  }, [dateRange]);
 
+  // Reload when date range changes OR when screen regains focus
+  useEffect(() => { loadData(); }, [loadData]);
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+
+  function navigate(dir: -1 | 1) {
+    setCursor((prev) => {
+      const d = new Date(prev);
+      switch (activeTab) {
+        case 'day': d.setDate(d.getDate() + dir); break;
+        case 'week': d.setDate(d.getDate() + dir * 7); break;
+        case 'month': d.setMonth(d.getMonth() + dir); break;
+        case 'year': d.setFullYear(d.getFullYear() + dir); break;
+      }
+      return d;
+    });
+  }
+
+  function applyPreset(months: number) {
+    const to = new Date();
+    const from = new Date();
+    from.setMonth(from.getMonth() - months);
+    setPeriodFrom(from);
+    setPeriodTo(to);
+  }
+
+  function openPeriodEdit(field: 'from' | 'to') {
+    const d = field === 'from' ? periodFrom : periodTo;
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = String(d.getFullYear());
+    setPeriodInputText(`${dd}/${mm}/${yyyy}`);
+    setEditingPeriod(field);
+  }
+
+  function handlePeriodInput(text: string) {
+    const digits = text.replace(/\D/g, '').slice(0, 8);
+    let out = digits;
+    if (digits.length > 4) out = digits.slice(0, 2) + '/' + digits.slice(2, 4) + '/' + digits.slice(4);
+    else if (digits.length > 2) out = digits.slice(0, 2) + '/' + digits.slice(2);
+    setPeriodInputText(out);
+  }
+
+  function commitPeriodEdit() {
+    const parts = periodInputText.split('/');
+    if (parts.length === 3 && parts[2].length === 4) {
+      const day = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const year = parseInt(parts[2], 10);
+      const date = new Date(year, month, day);
+      if (!isNaN(date.getTime()) && day >= 1 && day <= 31 && month >= 0 && month <= 11) {
+        if (editingPeriod === 'from') setPeriodFrom(date);
+        else setPeriodTo(date);
+      }
+    }
+    setEditingPeriod(null);
+  }
 
   const deleteTx = useCallback(async (tx: TxRow) => {
     Alert.alert('Delete Transaction', 'Delete this transaction? The account balance will be reversed.', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
-        style: 'destructive',
+        text: 'Delete', style: 'destructive',
         onPress: async () => {
           const db = getDb();
           const now = new Date();
-          // Reverse balance
           if (tx.type === 'expense') {
-            await db
-              .update(accounts)
-              .set({ balance: sql`balance + ${tx.amount}`, updatedAt: now })
-              .where(eq(accounts.id, tx.accountId));
+            await db.update(accounts).set({ balance: sql`balance + ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
           } else if (tx.type === 'income') {
-            await db
-              .update(accounts)
-              .set({ balance: sql`balance - ${tx.amount}`, updatedAt: now })
-              .where(eq(accounts.id, tx.accountId));
+            await db.update(accounts).set({ balance: sql`balance - ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
           } else if (tx.type === 'transfer' && tx.toAccountId) {
-            await db
-              .update(accounts)
-              .set({ balance: sql`balance + ${tx.amount}`, updatedAt: now })
-              .where(eq(accounts.id, tx.accountId));
-            await db
-              .update(accounts)
-              .set({ balance: sql`balance - ${tx.amount}`, updatedAt: now })
-              .where(eq(accounts.id, tx.toAccountId));
+            await db.update(accounts).set({ balance: sql`balance + ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
+            await db.update(accounts).set({ balance: sql`balance - ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.toAccountId));
           }
           await db.delete(transactions).where(eq(transactions.id, tx.id));
           loadData();
@@ -161,24 +282,17 @@ export default function TransactionsScreen() {
   const openEdit = useCallback((tx: TxRow) => {
     navigation.navigate('AddTransaction', {
       edit: {
-        id: tx.id,
-        type: tx.type,
-        amount: tx.amount,
-        accountId: tx.accountId,
-        toAccountId: tx.toAccountId,
-        categoryId: tx.categoryId,
-        date: tx.date.getTime(),
-        notes: tx.notes,
-        tags: tx.tags,
+        id: tx.id, type: tx.type, amount: tx.amount,
+        accountId: tx.accountId, toAccountId: tx.toAccountId,
+        categoryId: tx.categoryId, date: tx.date.getTime(),
+        notes: tx.notes, tags: tx.tags,
       },
     });
   }, [navigation]);
 
   const filtered = useMemo(() => {
     let list = txList;
-    if (filterType !== 'all') {
-      list = list.filter((tx) => tx.type === filterType);
-    }
+    if (filterType !== 'all') list = list.filter((tx) => tx.type === filterType);
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(
@@ -188,8 +302,15 @@ export default function TransactionsScreen() {
           (tx.accName ?? '').toLowerCase().includes(q),
       );
     }
-    return list;
-  }, [txList, filterType, search]);
+    return [...list].sort((a, b) => {
+      switch (sortOrder) {
+        case 'date-desc': return b.date.getTime() - a.date.getTime();
+        case 'date-asc': return a.date.getTime() - b.date.getTime();
+        case 'amount-desc': return b.amount - a.amount;
+        case 'amount-asc': return a.amount - b.amount;
+      }
+    });
+  }, [txList, filterType, search, sortOrder]);
 
   const groups = useMemo(() => {
     const map = new Map<string, TxRow[]>();
@@ -205,12 +326,7 @@ export default function TransactionsScreen() {
     }));
   }, [filtered]);
 
-  const FILTERS: { key: FilterType; label: string }[] = [
-    { key: 'all', label: 'All' },
-    { key: 'income', label: 'Income' },
-    { key: 'expense', label: 'Expense' },
-    { key: 'transfer', label: 'Transfer' },
-  ];
+  // ── render ──────────────────────────────────────────────────────────────
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -222,17 +338,20 @@ export default function TransactionsScreen() {
         <View style={styles.headerActions}>
           <TouchableOpacity
             style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
-            onPress={() => {
-              setShowSearch(!showSearch);
-              if (showSearch) setSearch('');
-            }}
+            onPress={() => setShowSortModal(true)}
+          >
+            <Text style={[styles.sortLabel, { color: t.textSecondary }]}>{SORT_LABELS[sortOrder]}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+            onPress={() => { setShowSearch(!showSearch); if (showSearch) setSearch(''); }}
           >
             <Text style={{ fontSize: 16 }}>🔍</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Search Bar */}
+      {/* Search bar */}
       {showSearch && (
         <View style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}>
           <Text style={{ fontSize: 16, marginRight: 8 }}>🔍</Text>
@@ -247,36 +366,103 @@ export default function TransactionsScreen() {
         </View>
       )}
 
-      {/* Month selector */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.monthScroll}
-        contentContainerStyle={{ paddingHorizontal: 20 }}
-      >
-        {months.map((m, i) => (
-          <TouchableOpacity
-            key={`${m.year}-${m.month}`}
-            style={[
-              styles.monthChip,
-              {
-                backgroundColor: i === selectedIdx ? Colors.primary : t.card,
-                borderColor: i === selectedIdx ? Colors.primary : t.border,
-              },
-            ]}
-            onPress={() => setSelectedIdx(i)}
-          >
-            <Text
-              style={[
-                styles.monthLabel,
-                { color: i === selectedIdx ? '#fff' : t.textSecondary },
-              ]}
+      {/* Tab row */}
+      <View style={[styles.tabRow, { backgroundColor: t.surface, borderColor: t.border }]}>
+        {TABS.map((tab) => {
+          const active = activeTab === tab.key;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={[styles.tabItem, active && { backgroundColor: Colors.primary, borderRadius: 10 }]}
+              onPress={() => setActiveTab(tab.key)}
             >
-              {m.label} {i === selectedIdx ? m.year : ''}
-            </Text>
+              <Text style={[styles.tabLabel, { color: active ? '#fff' : t.textSecondary }]}>
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Nav row (Day / Week / Month / Year) */}
+      {activeTab !== 'period' ? (
+        <View style={styles.navRow}>
+          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(-1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <Text style={[styles.navArrowText, { color: t.text }]}>‹</Text>
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+          <Text style={[styles.navLabel, { color: t.text }]} numberOfLines={1}>
+            {getNavLabel(activeTab, cursor)}
+          </Text>
+          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <Text style={[styles.navArrowText, { color: t.text }]}>›</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        /* Period picker */
+        <View style={[styles.periodPicker, { backgroundColor: t.card, borderColor: t.border }]}>
+          <View style={styles.periodDateRow}>
+            {(['from', 'to'] as const).map((field, fi) => {
+              const date = field === 'from' ? periodFrom : periodTo;
+              const isEditing = editingPeriod === field;
+              const setDate = field === 'from' ? setPeriodFrom : setPeriodTo;
+              return (
+                <React.Fragment key={field}>
+                  {fi === 1 && <Text style={[styles.periodSep, { color: t.textMuted }]}>–</Text>}
+                  <View style={styles.periodDateBox}>
+                    <Text style={[styles.periodDateLabel, { color: t.textMuted }]}>
+                      {field === 'from' ? 'From' : 'To'}
+                    </Text>
+                    {isEditing ? (
+                      <View style={[styles.periodInputRow, { borderColor: Colors.primary }]}>
+                        <TextInput
+                          style={[styles.periodTextInput, { color: t.text }]}
+                          value={periodInputText}
+                          onChangeText={handlePeriodInput}
+                          onSubmitEditing={commitPeriodEdit}
+                          onBlur={commitPeriodEdit}
+                          keyboardType="number-pad"
+                          placeholder="DD/MM/YYYY"
+                          placeholderTextColor={t.textMuted}
+                          maxLength={10}
+                          autoFocus
+                          returnKeyType="done"
+                        />
+                      </View>
+                    ) : (
+                      <View style={styles.periodDateControl}>
+                        <TouchableOpacity onPress={() => setDate(shiftDate(date, -1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                          <Text style={[styles.periodArrow, { color: t.text }]}>‹</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={{ flex: 1 }} onPress={() => openPeriodEdit(field)}>
+                          <Text style={[styles.periodDateValue, { color: t.text }]} numberOfLines={1}>
+                            {fmtShort(date)}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => setDate(shiftDate(date, 1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                          <Text style={[styles.periodArrow, { color: t.text }]}>›</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                </React.Fragment>
+              );
+            })}
+          </View>
+
+          {/* Presets */}
+          <View style={styles.presetRow}>
+            {([{ label: 'Last 3 Months', months: 3 }, { label: 'Last 6 Months', months: 6 }, { label: 'Last 1 Year', months: 12 }] as const).map((p) => (
+              <TouchableOpacity
+                key={p.months}
+                style={[styles.presetChip, { borderColor: t.border, backgroundColor: t.surface }]}
+                onPress={() => applyPreset(p.months)}
+              >
+                <Text style={[styles.presetLabel, { color: t.textSecondary }]}>{p.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      )}
 
       {/* Summary strip */}
       <View style={[styles.summaryStrip, { backgroundColor: t.surface }]}>
@@ -292,25 +478,20 @@ export default function TransactionsScreen() {
         <View style={[styles.summaryDivider, { backgroundColor: t.border }]} />
         <View style={styles.summaryItem}>
           <Text style={[styles.summaryLabel, { color: t.textMuted }]}>Net</Text>
-          <Text
-            style={[
-              styles.summaryValue,
-              { color: income - expense >= 0 ? Colors.income : Colors.expense },
-            ]}
-          >
+          <Text style={[styles.summaryValue, { color: income - expense >= 0 ? Colors.income : Colors.expense }]}>
             {fmt(income - expense)}
           </Text>
         </View>
       </View>
 
-      {/* Filter bar */}
+      {/* Type filter row */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.filterScroll}
         contentContainerStyle={{ paddingHorizontal: 20 }}
       >
-        {FILTERS.map((f) => (
+        {TYPE_FILTERS.map((f) => (
           <TouchableOpacity
             key={f.key}
             style={[
@@ -322,44 +503,30 @@ export default function TransactionsScreen() {
             ]}
             onPress={() => setFilterType(f.key)}
           >
-            <Text
-              style={[
-                styles.filterLabel,
-                { color: filterType === f.key ? '#fff' : t.textSecondary },
-              ]}
-            >
+            <Text style={[styles.filterLabel, { color: filterType === f.key ? '#fff' : t.textSecondary }]}>
               {f.label}
             </Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      {/* Transaction list */}
+      <ScrollView style={styles.mainScroll} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {groups.length === 0 ? (
           <View style={styles.empty}>
             <Text style={{ fontSize: 40, marginBottom: 12 }}>📭</Text>
-            <Text style={[styles.emptyText, { color: t.textMuted }]}>
-              No transactions for this month.
-            </Text>
+            <Text style={[styles.emptyText, { color: t.textMuted }]}>No transactions for this period.</Text>
           </View>
         ) : (
           groups.map((group) => (
             <View key={group.date.toDateString()} style={styles.group}>
               <Text style={[styles.groupDate, { color: t.textMuted }]}>{group.label}</Text>
-              <View
-                style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}
-              >
+              <View style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}>
                 {group.items.map((tx, i) => {
                   const isTransfer = tx.type === 'transfer';
-                  const amountColor = isTransfer
-                    ? Colors.primary
-                    : tx.type === 'income'
-                    ? Colors.income
-                    : Colors.expense;
+                  const amountColor = isTransfer ? Colors.primary : tx.type === 'income' ? Colors.income : Colors.expense;
                   const toAccName = tx.toAccountId ? accNameMap.get(tx.toAccountId) : null;
-                  const label = isTransfer
-                    ? 'Transfer'
-                    : tx.catName ?? (tx.type === 'income' ? 'Income' : 'Uncategorized');
+                  const label = isTransfer ? 'Transfer' : tx.catName ?? (tx.type === 'income' ? 'Income' : 'Uncategorized');
                   const emoji = isTransfer ? '⇄' : tx.catEmoji ?? '💰';
                   const metaLine = isTransfer
                     ? `${tx.accName ?? '—'} → ${toAccName ?? '—'}`
@@ -368,13 +535,7 @@ export default function TransactionsScreen() {
                   return (
                     <TouchableOpacity
                       key={tx.id}
-                      style={[
-                        styles.txRow,
-                        i < group.items.length - 1 && {
-                          borderBottomWidth: 1,
-                          borderBottomColor: t.border,
-                        },
-                      ]}
+                      style={[styles.txRow, i < group.items.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border }]}
                       activeOpacity={0.7}
                       onPress={() => openEdit(tx)}
                       onLongPress={() => deleteTx(tx)}
@@ -387,8 +548,7 @@ export default function TransactionsScreen() {
                         <Text style={[styles.txMeta, { color: t.textMuted }]}>{metaLine}</Text>
                       </View>
                       <Text style={[styles.txAmount, { color: amountColor }]}>
-                        {isTransfer ? '⇄ ' : tx.type === 'income' ? '+' : '−'}
-                        {fmt(tx.amount)}
+                        {isTransfer ? '⇄ ' : tx.type === 'income' ? '+' : '−'}{fmt(tx.amount)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -400,6 +560,33 @@ export default function TransactionsScreen() {
         <Text style={[styles.hint, { color: t.textMuted }]}>Tap to edit · Hold to delete</Text>
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* Sort Modal */}
+      <Modal visible={showSortModal} transparent animationType="slide" onRequestClose={() => setShowSortModal(false)}>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowSortModal(false)}>
+          <View style={[styles.sortSheet, { backgroundColor: t.card }]}>
+            <View style={styles.sheetHandle} />
+            <Text style={[styles.sheetTitle, { color: t.text }]}>Sort By</Text>
+            {SORT_OPTIONS.map((opt) => {
+              const active = sortOrder === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[styles.sortOptionRow, { borderBottomColor: t.border }]}
+                  onPress={() => { setSortOrder(opt.key); setShowSortModal(false); }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.sortOptionLabel, { color: t.text }]}>{opt.label}</Text>
+                    <Text style={[styles.sortOptionDesc, { color: t.textMuted }]}>{opt.desc}</Text>
+                  </View>
+                  {active && <Text style={{ color: Colors.primary, fontSize: 18, fontWeight: '700' }}>✓</Text>}
+                </TouchableOpacity>
+              );
+            })}
+            <View style={{ height: 20 }} />
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -407,86 +594,88 @@ export default function TransactionsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingVertical: 12,
   },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
-  headerActions: { flexDirection: 'row' },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
+  headerActions: { flexDirection: 'row', gap: 8 },
+  iconBtn: { width: 70, height: 30, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 20,
-    marginBottom: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center',
+    marginHorizontal: 20, marginBottom: 12,
+    paddingHorizontal: 14, paddingVertical: 10,
+    borderRadius: 12, borderWidth: 1,
   },
   searchInput: { flex: 1, fontSize: 15 },
-  monthScroll: { marginBottom: 12 },
-  monthChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    marginRight: 8,
-    borderWidth: 1,
+  // Tabs
+  tabRow: {
+    flexDirection: 'row', marginHorizontal: 20, marginBottom: 10,
+    borderRadius: 14, borderWidth: 1, padding: 4,
+    flexShrink: 0, flexGrow: 0,
   },
-  monthLabel: { fontSize: 13, fontWeight: '500' },
+  tabItem: { flex: 1, paddingVertical: 7, alignItems: 'center' },
+  tabLabel: { fontSize: 13, fontWeight: '600' },
+  // Nav row
+  navRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 20, marginBottom: 10, flexShrink: 0, flexGrow: 0,
+  },
+  navArrow: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  navArrowText: { fontSize: 28, fontWeight: '300', lineHeight: 34 },
+  navLabel: { fontSize: 16, fontWeight: '600', flex: 1, textAlign: 'center' },
+  // Period picker
+  periodPicker: {
+    marginHorizontal: 20, marginBottom: 10,
+    borderRadius: 16, borderWidth: 1, padding: 14,
+    flexShrink: 0, flexGrow: 0,
+  },
+  periodDateRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  periodDateBox: { flex: 1 },
+  periodDateLabel: { fontSize: 11, marginBottom: 4 },
+  periodDateControl: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  periodArrow: { fontSize: 22, fontWeight: '300', lineHeight: 26, paddingHorizontal: 2 },
+  periodDateValue: { flex: 1, fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  periodSep: { fontSize: 18, marginHorizontal: 10, marginTop: 14 },
+  periodInputRow: { borderWidth: 1.5, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
+  periodTextInput: { fontSize: 13, fontWeight: '600', textAlign: 'center', height: 30 },
+  presetRow: { flexDirection: 'row', gap: 8 },
+  presetChip: { flex: 1, paddingVertical: 7, alignItems: 'center', borderRadius: 10, borderWidth: 1 },
+  presetLabel: { fontSize: 11, fontWeight: '500' },
+  // Summary
   summaryStrip: {
-    flexDirection: 'row',
-    marginHorizontal: 20,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 12,
+    flexDirection: 'row', marginHorizontal: 20, borderRadius: 14,
+    padding: 14, marginBottom: 10, flexShrink: 0, flexGrow: 0,
   },
   summaryItem: { flex: 1, alignItems: 'center' },
   summaryLabel: { fontSize: 11, marginBottom: 3 },
   summaryValue: { fontSize: 15, fontWeight: '700' },
   summaryDivider: { width: 1, marginVertical: 4 },
-  filterScroll: { marginBottom: 14 },
-  filterChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 20,
-    marginRight: 8,
-    borderWidth: 1,
-  },
+  // Filter
+  filterScroll: { marginBottom: 12, flexShrink: 0, flexGrow: 0 },
+  filterChip: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: 20, marginRight: 8, borderWidth: 1 },
   filterLabel: { fontSize: 13, fontWeight: '500' },
+  sortLabel: { fontSize: 11, fontWeight: '700' },
+  // List
+  mainScroll: { flex: 1 },
   scroll: { paddingHorizontal: 20 },
   empty: { alignItems: 'center', paddingVertical: 60 },
   emptyText: { fontSize: 14, textAlign: 'center' },
   group: { marginBottom: 20 },
-  groupDate: {
-    fontSize: 12,
-    fontWeight: '500',
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
+  groupDate: { fontSize: 12, fontWeight: '500', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
   groupList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   txRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  txEmoji: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
+  txEmoji: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   txInfo: { flex: 1 },
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },
   txAmount: { fontSize: 15, fontWeight: '600' },
   hint: { fontSize: 11, textAlign: 'center', marginBottom: 12 },
+  // Sort modal
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
+  sortSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 12, paddingHorizontal: 20 },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#8A8AA044', alignSelf: 'center', marginBottom: 18 },
+  sheetTitle: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
+  sortOptionRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  sortOptionLabel: { fontSize: 14, fontWeight: '600', marginBottom: 2 },
+  sortOptionDesc: { fontSize: 12 },
 });

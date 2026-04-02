@@ -6,6 +6,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
+  Modal,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -14,7 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
-import { transactions } from '../db/schema';
+import { transactions, accounts, categories, emis, splits, payments, people, recurring } from '../db/schema';
 import { and, gte, lte } from 'drizzle-orm';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -35,11 +38,29 @@ const MENU_ITEMS: {
   { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#8A8AA0' },
 ];
 
+type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring';
+
+const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: string }[] = [
+  { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', emoji: '💸' },
+  { key: 'accounts', label: 'Accounts', desc: 'Bank, wallet & card accounts', emoji: '🏦' },
+  { key: 'categories', label: 'Categories', desc: 'Income & expense categories', emoji: '🏷️' },
+  { key: 'emis', label: 'EMIs', desc: 'Active loan installments', emoji: '📋' },
+  { key: 'splits', label: 'Splits & Payments', desc: 'Shared expense records', emoji: '🤝' },
+  { key: 'people', label: 'People', desc: 'Contacts used for splits', emoji: '👥' },
+  { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', emoji: '🔁' },
+];
+
 export default function MoreScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
   const [income, setIncome] = useState(0);
   const [spent, setSpent] = useState(0);
+
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [selected, setSelected] = useState<Set<TableKey>>(
+    new Set(CLEARABLE_TABLES.map((t) => t.key)),
+  );
+  const [isClearing, setIsClearing] = useState(false);
 
   const loadStats = useCallback(async () => {
     const db = getDb();
@@ -62,6 +83,82 @@ export default function MoreScreen() {
     if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
     if (n >= 1000) return `₹${(n / 1000).toFixed(1)}K`;
     return `₹${n.toFixed(0)}`;
+  }
+
+  function toggleTable(key: TableKey) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    if (selected.size === CLEARABLE_TABLES.length) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(CLEARABLE_TABLES.map((t) => t.key)));
+    }
+  }
+
+  function openResetModal() {
+    // Reset selection to all checked each time modal opens
+    setSelected(new Set(CLEARABLE_TABLES.map((t) => t.key)));
+    setShowResetModal(true);
+  }
+
+  async function handleClear() {
+    if (selected.size === 0) {
+      Alert.alert('Nothing selected', 'Please select at least one table to clear.');
+      return;
+    }
+
+    const labels = CLEARABLE_TABLES.filter((t) => selected.has(t.key)).map((t) => t.label);
+
+    Alert.alert(
+      'Confirm Reset',
+      `This will permanently delete all data in:\n\n${labels.join(', ')}\n\nThis cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsClearing(true);
+            try {
+              const db = getDb();
+              // Order matters for FK constraints — delete dependents before parents
+              if (selected.has('payments')) { await db.delete(payments); }
+              if (selected.has('splits')) { await db.delete(splits); }
+              if (selected.has('transactions')) { await db.delete(transactions); }
+              if (selected.has('emis')) { await db.delete(emis); }
+              if (selected.has('recurring')) { await db.delete(recurring); }
+              if (selected.has('people')) { await db.delete(people); }
+              // Reset account balances to opening_balance when clearing transactions
+              if (selected.has('accounts')) {
+                await db.delete(accounts);
+              } else if (selected.has('transactions')) {
+                // Transactions cleared but accounts kept — reset balances to opening_balance
+                const { sql } = await import('drizzle-orm');
+                await db.update(accounts).set({ balance: sql`opening_balance` } as any);
+              }
+              if (selected.has('categories')) { await db.delete(categories); }
+              setShowResetModal(false);
+              loadStats();
+              Alert.alert('Done', 'Selected data has been cleared.');
+            } catch (e: any) {
+              Alert.alert('Error', e?.message ?? 'Failed to clear data.');
+            } finally {
+              setIsClearing(false);
+            }
+          },
+        },
+      ],
+    );
   }
 
   return (
@@ -113,6 +210,21 @@ export default function MoreScreen() {
           ))}
         </View>
 
+        {/* Danger Zone */}
+        <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Danger Zone</Text>
+        <TouchableOpacity
+          style={[styles.resetBtn, { backgroundColor: '#FF3B3022', borderColor: '#FF3B3066' }]}
+          onPress={openResetModal}
+          activeOpacity={0.7}
+        >
+          <Text style={{ fontSize: 20, marginRight: 12 }}>🗑️</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.resetBtnLabel, { color: '#FF3B30' }]}>Reset App Data</Text>
+            <Text style={[styles.resetBtnDesc, { color: t.textMuted }]}>Clear selected tables permanently</Text>
+          </View>
+          <Text style={{ color: '#FF3B30', fontSize: 18 }}>›</Text>
+        </TouchableOpacity>
+
         {/* App info */}
         <View style={[styles.appInfo, { borderTopColor: t.border }]}>
           <Text style={[styles.appName, { color: t.text }]}>Flowr</Text>
@@ -121,6 +233,98 @@ export default function MoreScreen() {
 
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* Reset Modal */}
+      <Modal
+        visible={showResetModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setShowResetModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { backgroundColor: t.card }]}>
+            <View style={styles.modalHandle} />
+
+            <Text style={[styles.modalTitle, { color: t.text }]}>Reset App Data</Text>
+            <Text style={[styles.modalSubtitle, { color: t.textSecondary }]}>
+              Select the tables you want to clear. All checked data will be permanently deleted.
+            </Text>
+
+            {/* Select All toggle */}
+            <TouchableOpacity
+              style={[styles.selectAllRow, { borderColor: t.border }]}
+              onPress={toggleAll}
+              activeOpacity={0.7}
+            >
+              <View style={[
+                styles.checkbox,
+                { borderColor: selected.size === CLEARABLE_TABLES.length ? '#FF3B30' : t.border },
+                selected.size === CLEARABLE_TABLES.length && { backgroundColor: '#FF3B30' },
+              ]}>
+                {selected.size === CLEARABLE_TABLES.length && (
+                  <Text style={styles.checkmark}>✓</Text>
+                )}
+                {selected.size > 0 && selected.size < CLEARABLE_TABLES.length && (
+                  <Text style={[styles.checkmark, { color: '#FF3B30' }]}>–</Text>
+                )}
+              </View>
+              <Text style={[styles.selectAllLabel, { color: t.text }]}>
+                {selected.size === CLEARABLE_TABLES.length ? 'Deselect All' : 'Select All'}
+              </Text>
+            </TouchableOpacity>
+
+            <ScrollView style={styles.tableList} showsVerticalScrollIndicator={false}>
+              {CLEARABLE_TABLES.map((item) => {
+                const isChecked = selected.has(item.key);
+                return (
+                  <TouchableOpacity
+                    key={item.key}
+                    style={[styles.tableRow, { borderBottomColor: t.border }]}
+                    onPress={() => toggleTable(item.key)}
+                    activeOpacity={0.6}
+                  >
+                    <View style={[
+                      styles.checkbox,
+                      { borderColor: isChecked ? '#FF3B30' : t.border },
+                      isChecked && { backgroundColor: '#FF3B30' },
+                    ]}>
+                      {isChecked && <Text style={styles.checkmark}>✓</Text>}
+                    </View>
+                    <Text style={styles.tableEmoji}>{item.emoji}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.tableLabel, { color: t.text }]}>{item.label}</Text>
+                      <Text style={[styles.tableDesc, { color: t.textMuted }]}>{item.desc}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.cancelBtn, { borderColor: t.border }]}
+                onPress={() => setShowResetModal(false)}
+                disabled={isClearing}
+              >
+                <Text style={[styles.actionBtnText, { color: t.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, styles.deleteBtn, isClearing && { opacity: 0.6 }]}
+                onPress={handleClear}
+                disabled={isClearing}
+              >
+                {isClearing ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={[styles.actionBtnText, { color: '#fff' }]}>
+                    Clear {selected.size > 0 ? `(${selected.size})` : ''}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -163,7 +367,85 @@ const styles = StyleSheet.create({
   },
   menuLabel: { fontSize: 14, fontWeight: '600', marginBottom: 4 },
   menuDesc: { fontSize: 12, lineHeight: 16 },
+  resetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 32,
+  },
+  resetBtnLabel: { fontSize: 14, fontWeight: '600', marginBottom: 2 },
+  resetBtnDesc: { fontSize: 12 },
   appInfo: { borderTopWidth: 1, paddingTop: 20, alignItems: 'center' },
   appName: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
   appVersion: { fontSize: 12 },
+  // Modal
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  modalSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 40,
+    maxHeight: '85%',
+  },
+  modalHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#8A8AA044',
+    alignSelf: 'center',
+    marginBottom: 20,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 6 },
+  modalSubtitle: { fontSize: 13, lineHeight: 18, marginBottom: 16 },
+  selectAllRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    paddingBottom: 12,
+    marginBottom: 4,
+    gap: 12,
+  },
+  selectAllLabel: { fontSize: 14, fontWeight: '600' },
+  tableList: { flexGrow: 0 },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  tableEmoji: { fontSize: 20, width: 28, textAlign: 'center' },
+  tableLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
+  tableDesc: { fontSize: 12 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkmark: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  actionBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelBtn: { borderWidth: 1 },
+  deleteBtn: { backgroundColor: '#FF3B30' },
+  actionBtnText: { fontSize: 15, fontWeight: '600' },
 });
