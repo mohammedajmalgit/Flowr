@@ -3,12 +3,10 @@ PODS:
   - hermes-engine (250829098.0.9):
     - hermes-engine/Pre-built (= 250829098.0.9)
   - hermes-engine/Pre-built (250829098.0.9)
-  - op-sqlite (2.0.22):
+  - op-sqlite (15.2.9):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
-    - React
-    - React-callinvoker
     - React-Core
     - React-Core-prebuilt
     - React-debug
@@ -2164,7 +2162,7 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   FBLazyVector: e97c19a5a442429d1988f182a1940fb08df514da
   hermes-engine: d0b4e3bd6172a552651894f25ec05f836a69a256
-  op-sqlite: b7fde6ac80d20939f1696b38205f43895ff478fb
+  op-sqlite: 28adce503ccbce667e20c3d6fbced5ab4cd4b33d
   RCTDeprecation: af44b104091a34482596cd9bd7e8d90c4e9b4bd7
   RCTRequired: bb77b070f75f53398ce43c0aaaa58337cebe2bf6
   RCTSwiftUI: afc0a0a635860da1040a0b894bfd529da06d7810
@@ -2239,6 +2237,6 @@ SPEC CHECKSUMS:
   RNScreens: 6cb648bdad8fe9bee9259fe144df95b6d1d5b707
   Yoga: c0b3f2c7e8d3e327e450223a2414ca3fa296b9a2
 
-PODFILE CHECKSUM: 9b15d787cd114396aa647b17a33fd8325e98f340
+PODFILE CHECKSUM: c7b95f3587695290e062278c779f640d973a741c
 
 COCOAPODS: 1.16.2

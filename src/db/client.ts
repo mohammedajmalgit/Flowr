@@ -1,4 +1,4 @@
-import { open } from '@op-engineering/op-sqlite';
+import { open, type DB } from '@op-engineering/op-sqlite';
 import { drizzle } from 'drizzle-orm/op-sqlite';
 import * as schema from './schema';
 import { MIGRATIONS } from './migrations';
@@ -21,8 +21,9 @@ export function getDb() {
 export async function initDb(): Promise<void> {
   const sqlite = open({ name: 'flowr.db' });
 
-  sqlite.execute('PRAGMA journal_mode = WAL;');
-  sqlite.execute('PRAGMA foreign_keys = ON;');
+  // op-sqlite v15: execute() is async
+  await sqlite.execute('PRAGMA journal_mode = WAL;');
+  await sqlite.execute('PRAGMA foreign_keys = ON;');
 
   await runMigrations(sqlite);
 
@@ -35,8 +36,8 @@ export async function initDb(): Promise<void> {
 // Each entry in MIGRATIONS[] is a single SQL string (may contain multiple
 // statements separated by semicolons).
 // ---------------------------------------------------------------------------
-async function runMigrations(sqlite: ReturnType<typeof open>): Promise<void> {
-  sqlite.execute(`
+async function runMigrations(sqlite: DB): Promise<void> {
+  await sqlite.execute(`
     CREATE TABLE IF NOT EXISTS _migrations (
       id     INTEGER PRIMARY KEY AUTOINCREMENT,
       name   TEXT NOT NULL UNIQUE,
@@ -47,11 +48,12 @@ async function runMigrations(sqlite: ReturnType<typeof open>): Promise<void> {
   for (let i = 0; i < MIGRATIONS.length; i++) {
     const name = `migration_${String(i).padStart(4, '0')}`;
 
-    const result = sqlite.execute(
+    // op-sqlite v15: executeSync returns QueryResult directly (rows is an array)
+    const result = sqlite.executeSync(
       'SELECT id FROM _migrations WHERE name = ?',
       [name],
     );
-    if ((result.rows?._array ?? []).length > 0) continue;
+    if (result.rows.length > 0) continue;
 
     const statements = MIGRATIONS[i]
       .split(';')
@@ -59,10 +61,10 @@ async function runMigrations(sqlite: ReturnType<typeof open>): Promise<void> {
       .filter(Boolean);
 
     for (const stmt of statements) {
-      sqlite.execute(stmt + ';');
+      await sqlite.execute(stmt + ';');
     }
 
-    sqlite.execute(
+    await sqlite.execute(
       'INSERT INTO _migrations (name, run_at) VALUES (?, ?)',
       [name, Date.now()],
     );
