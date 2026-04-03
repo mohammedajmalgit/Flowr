@@ -10,6 +10,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  Modal,
+  FlatList,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
@@ -24,17 +26,22 @@ import type { TabParamList, EditTxParams } from '../navigation/types';
 type TxType = 'expense' | 'income' | 'transfer';
 type Nav = BottomTabNavigationProp<TabParamList>;
 
-type DbAccount = { id: string; name: string; icon: string; type: string };
+type DbAccount = { id: string; name: string; icon: string; type: string; balance: number; creditLimit: number | null };
 type DbCategory = { id: string; name: string; emoji: string };
 
-const CALC_KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
+const CALC_DIGIT_KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
+const CALC_OP_KEYS = ['+', '-', '='] as const;
 
 function genId(): string {
   return `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function fmtDate(d: Date): string {
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function fmtBalance(n: number): string {
+  return '₹' + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 }
 
 export default function AddTransactionScreen() {
@@ -51,11 +58,22 @@ export default function AddTransactionScreen() {
   const [tagsInput, setTagsInput] = useState('');
   const [date, setDate] = useState(new Date());
   const [showCalc, setShowCalc] = useState(false);
+  const [calcOperand, setCalcOperand] = useState<string | null>(null);
+  const [calcOperator, setCalcOperator] = useState<'+' | '-' | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [editTx, setEditTx] = useState<EditTxParams | null>(null);
 
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
   const [dbCategories, setDbCategories] = useState<DbCategory[]>([]);
+
+  // Account picker modal
+  const [showAccModal, setShowAccModal] = useState(false);
+  const [showToAccModal, setShowToAccModal] = useState(false);
+
+  // Quick-add category modal
+  const [showAddCat, setShowAddCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatEmoji, setNewCatEmoji] = useState('✦');
 
   const resetForm = useCallback(() => {
     setType('expense');
@@ -67,6 +85,8 @@ export default function AddTransactionScreen() {
     setTagsInput('');
     setDate(new Date());
     setShowCalc(false);
+    setCalcOperand(null);
+    setCalcOperator(null);
     setEditTx(null);
   }, []);
 
@@ -78,7 +98,7 @@ export default function AddTransactionScreen() {
         const db = getDb();
 
         const accs = await db
-          .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type })
+          .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type, balance: accounts.balance, creditLimit: accounts.creditLimit })
           .from(accounts)
           .where(eq(accounts.isArchived, false))
           .orderBy(asc(accounts.createdAt));
@@ -145,10 +165,61 @@ export default function AddTransactionScreen() {
       setAmount((prev) => (prev.length > 1 ? prev.slice(0, -1) : '0'));
     } else if (key === '.' && amount.includes('.')) {
       return;
+    } else if (key === '+' || key === '-') {
+      setCalcOperand(amount);
+      setCalcOperator(key);
+      setAmount('0');
+    } else if (key === '=') {
+      if (calcOperand !== null && calcOperator !== null) {
+        const a = parseFloat(calcOperand);
+        const b = parseFloat(amount);
+        const result = calcOperator === '+' ? a + b : a - b;
+        const formatted = Number.isInteger(result)
+          ? String(Math.max(0, result))
+          : Math.max(0, result).toFixed(2).replace(/\.?0+$/, '');
+        setAmount(formatted || '0');
+        setCalcOperand(null);
+        setCalcOperator(null);
+      }
+      setShowCalc(false);
     } else {
       setAmount((prev) => (prev === '0' ? key : prev + key));
     }
   }
+
+  const reloadCategories = useCallback(async (catType: 'income' | 'expense') => {
+    const db = getDb();
+    const cats = await db
+      .select({ id: categories.id, name: categories.name, emoji: categories.emoji })
+      .from(categories)
+      .where(eq(categories.type, catType))
+      .orderBy(asc(categories.sortOrder));
+    setDbCategories(cats);
+  }, []);
+
+  const handleAddCategory = useCallback(async () => {
+    const name = newCatName.trim();
+    if (!name) return;
+    const catType: 'income' | 'expense' = type === 'income' ? 'income' : 'expense';
+    const db = getDb();
+    const now = new Date();
+    const id = `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await db.insert(categories).values({
+      id,
+      name,
+      type: catType,
+      emoji: newCatEmoji || '✦',
+      color: '#8A8AA0',
+      sortOrder: dbCategories.length,
+      isDefault: false,
+      createdAt: now,
+    });
+    setNewCatName('');
+    setNewCatEmoji('✦');
+    setShowAddCat(false);
+    await reloadCategories(catType);
+    setCategoryId(id);
+  }, [newCatName, newCatEmoji, type, dbCategories.length, reloadCategories]);
 
   function shiftDate(days: number) {
     setDate((d) => {
@@ -299,11 +370,7 @@ export default function AddTransactionScreen() {
           <Text style={[styles.headerBtn, { color: t.textSecondary }]}>Cancel</Text>
         </TouchableOpacity>
         <Text style={[styles.title, { color: t.text }]}>{editTx ? 'Edit' : 'Add'}</Text>
-        <TouchableOpacity onPress={handleSave} disabled={isSaving}>
-          <Text style={[styles.headerBtn, { color: Colors.primary, fontWeight: '700' }]}>
-            {isSaving ? 'Saving…' : 'Save'}
-          </Text>
-        </TouchableOpacity>
+        <View style={{ width: 60 }} />
       </View>
 
       {/* Type Toggle */}
@@ -330,140 +397,137 @@ export default function AddTransactionScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           {/* Amount */}
-          <TouchableOpacity
-            style={[styles.amountBox, { backgroundColor: t.card, borderColor: t.border }]}
-            onPress={() => setShowCalc(!showCalc)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.currencySymbol, { color: t.textMuted }]}>₹</Text>
-            <Text style={[styles.amountText, { color: accentColor }]}>{amount}</Text>
-            <Text style={[styles.calcToggle, { color: Colors.primary }]}>{showCalc ? '▲' : '▼'}</Text>
-          </TouchableOpacity>
-
-          {/* Inline Calculator */}
-          {showCalc && (
-            <View style={[styles.calcGrid, { backgroundColor: t.card, borderColor: t.border }]}>
-              {CALC_KEYS.map((key) => (
-                <TouchableOpacity
-                  key={key}
-                  style={[styles.calcKey, { backgroundColor: t.surface }]}
-                  onPress={() => handleCalcKey(key)}
-                >
-                  <Text style={[styles.calcKeyText, { color: key === '⌫' ? Colors.expense : t.text }]}>
-                    {key}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+          <View style={[styles.amountBox, { backgroundColor: t.card, borderColor: t.border }]}>
+            <View style={{ flex: 1 }}>
+              {calcOperand !== null && calcOperator !== null && (
+                <Text style={[styles.calcContext, { color: t.textMuted }]}>
+                  {calcOperand} {calcOperator}
+                </Text>
+              )}
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Text style={[styles.currencySymbol, { color: t.textMuted }]}>₹</Text>
+                <TextInput
+                  style={[styles.amountText, { color: accentColor }]}
+                  value={amount === '0' ? '' : amount}
+                  onChangeText={(text) => {
+                    const cleaned = text.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+                    setAmount(cleaned || '0');
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor={accentColor + '88'}
+                  returnKeyType="done"
+                  selectTextOnFocus
+                />
+              </View>
             </View>
-          )}
+            <TouchableOpacity
+              onPress={() => setShowCalc(true)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Text style={[styles.calcToggle, { color: Colors.primary }]}>⊞</Text>
+            </TouchableOpacity>
+          </View>
 
-          {/* Category (not for transfer) */}
+          {/* Category grid (not for transfer) */}
           {type !== 'transfer' && (
             <>
               <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Category</Text>
-              {dbCategories.length === 0 ? (
-                <Text style={[styles.emptyHint, { color: t.textMuted }]}>
-                  No categories yet — add some in More › Categories.
-                </Text>
-              ) : (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
-                  {dbCategories.map((cat) => (
-                    <TouchableOpacity
-                      key={cat.id}
-                      style={[
-                        styles.catChip,
-                        {
-                          backgroundColor: categoryId === cat.id ? Colors.primaryDim : t.card,
-                          borderColor: categoryId === cat.id ? Colors.primary : t.border,
-                        },
-                      ]}
-                      onPress={() => setCategoryId(cat.id)}
-                    >
-                      <Text style={{ fontSize: 20, marginBottom: 4 }}>{cat.emoji}</Text>
-                      <Text
-                        style={[
-                          styles.catLabel,
-                          { color: categoryId === cat.id ? Colors.primary : t.textSecondary },
-                        ]}
-                      >
-                        {cat.name}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
-            </>
-          )}
-
-          {/* Account (From) */}
-          <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>
-            {type === 'transfer' ? 'From Account' : 'Account'}
-          </Text>
-          {dbAccounts.length === 0 ? (
-            <Text style={[styles.emptyHint, { color: t.textMuted }]}>
-              No accounts — add one in the Accounts tab.
-            </Text>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
-              {dbAccounts.map((acc) => (
-                <TouchableOpacity
-                  key={acc.id}
-                  style={[
-                    styles.accChip,
-                    {
-                      backgroundColor: accountId === acc.id ? Colors.primaryDim : t.card,
-                      borderColor: accountId === acc.id ? Colors.primary : t.border,
-                    },
-                  ]}
-                  onPress={() => setAccountId(acc.id)}
-                >
-                  <Text style={{ fontSize: 16, marginRight: 6 }}>{acc.icon}</Text>
-                  <Text
+              <View style={styles.catGrid}>
+                {dbCategories.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
                     style={[
-                      styles.accLabel,
-                      { color: accountId === acc.id ? Colors.primary : t.textSecondary },
+                      styles.catChip,
+                      {
+                        backgroundColor: categoryId === cat.id ? Colors.primaryDim : t.card,
+                        borderColor: categoryId === cat.id ? Colors.primary : t.border,
+                      },
                     ]}
+                    onPress={() => setCategoryId(cat.id)}
                   >
-                    {acc.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-
-          {/* To Account (transfer only) */}
-          {type === 'transfer' && (
-            <>
-              <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>To Account</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
-                {dbAccounts
-                  .filter((a) => a.id !== accountId)
-                  .map((acc) => (
-                    <TouchableOpacity
-                      key={acc.id}
+                    <Text style={{ fontSize: 22, marginBottom: 4 }}>{cat.emoji}</Text>
+                    <Text
                       style={[
-                        styles.accChip,
-                        {
-                          backgroundColor: toAccountId === acc.id ? Colors.primaryDim : t.card,
-                          borderColor: toAccountId === acc.id ? Colors.primary : t.border,
-                        },
+                        styles.catLabel,
+                        { color: categoryId === cat.id ? Colors.primary : t.textSecondary },
                       ]}
-                      onPress={() => setToAccountId(acc.id)}
+                      numberOfLines={1}
                     >
-                      <Text style={{ fontSize: 16, marginRight: 6 }}>{acc.icon}</Text>
-                      <Text
-                        style={[
-                          styles.accLabel,
-                          { color: toAccountId === acc.id ? Colors.primary : t.textSecondary },
-                        ]}
-                      >
-                        {acc.name}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-              </ScrollView>
+                      {cat.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+                {/* Quick-add tile */}
+                <TouchableOpacity
+                  style={[styles.catChip, { backgroundColor: t.surface, borderColor: t.border, borderStyle: 'dashed' }]}
+                  onPress={() => { setNewCatName(''); setNewCatEmoji('✦'); setShowAddCat(true); }}
+                >
+                  <Text style={{ fontSize: 22, marginBottom: 4, color: t.textMuted }}>+</Text>
+                  <Text style={[styles.catLabel, { color: t.textMuted }]}>New</Text>
+                </TouchableOpacity>
+              </View>
             </>
           )}
+
+          {/* Account picker */}
+          {(() => {
+            const fromAcc = dbAccounts.find((a) => a.id === accountId);
+            const toAcc = dbAccounts.find((a) => a.id === toAccountId);
+            return (
+              <>
+                <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>
+                  {type === 'transfer' ? 'From Account' : 'Account'}
+                </Text>
+                {dbAccounts.length === 0 ? (
+                  <Text style={[styles.emptyHint, { color: t.textMuted }]}>
+                    No accounts — add one in the Accounts tab.
+                  </Text>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.accPickerBtn, { backgroundColor: t.card, borderColor: t.border }]}
+                    onPress={() => setShowAccModal(true)}
+                  >
+                    <Text style={{ fontSize: 20, marginRight: 10 }}>{fromAcc?.icon ?? '🏦'}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.accPickerName, { color: t.text }]}>
+                        {fromAcc?.name ?? 'Select account'}
+                      </Text>
+                      {fromAcc && (
+                        <Text style={[styles.accPickerBal, { color: t.textSecondary }]}>
+                          {fmtBalance(fromAcc.balance)}
+                        </Text>
+                      )}
+                    </View>
+                    <Text style={[styles.accPickerChevron, { color: t.textMuted }]}>›</Text>
+                  </TouchableOpacity>
+                )}
+
+                {type === 'transfer' && (
+                  <>
+                    <Text style={[styles.fieldLabel, { color: t.textSecondary, marginTop: 16 }]}>To Account</Text>
+                    <TouchableOpacity
+                      style={[styles.accPickerBtn, { backgroundColor: t.card, borderColor: t.border }]}
+                      onPress={() => setShowToAccModal(true)}
+                    >
+                      <Text style={{ fontSize: 20, marginRight: 10 }}>{toAcc?.icon ?? '🏦'}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.accPickerName, { color: t.text }]}>
+                          {toAcc?.name ?? 'Select account'}
+                        </Text>
+                        {toAcc && (
+                          <Text style={[styles.accPickerBal, { color: t.textSecondary }]}>
+                            {fmtBalance(toAcc.balance)}
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={[styles.accPickerChevron, { color: t.textMuted }]}>›</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </>
+            );
+          })()}
 
           {/* Date */}
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Date</Text>
@@ -514,9 +578,189 @@ export default function AddTransactionScreen() {
             onChangeText={setTagsInput}
           />
 
-          <View style={{ height: 32 }} />
+          <TouchableOpacity
+            style={[styles.saveBtn, { backgroundColor: accentColor, opacity: isSaving ? 0.7 : 1 }]}
+            onPress={handleSave}
+            disabled={isSaving}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : editTx ? 'Update' : 'Save'}</Text>
+          </TouchableOpacity>
+          <View style={{ height: 24 }} />
         </ScrollView>
       </KeyboardAvoidingView>
+      {/* Calculator Modal */}
+      <Modal visible={showCalc} transparent animationType="fade" onRequestClose={() => setShowCalc(false)}>
+        <TouchableOpacity style={styles.calcModalBg} activeOpacity={1} onPress={() => setShowCalc(false)}>
+          <TouchableOpacity activeOpacity={1} style={[styles.calcModalSheet, { backgroundColor: t.card }]}>
+            {/* Display */}
+            <View style={[styles.calcDisplay, { borderBottomColor: t.border }]}>
+              {calcOperand !== null && calcOperator !== null && (
+                <Text style={[styles.calcContext, { color: t.textMuted }]}>{calcOperand} {calcOperator}</Text>
+              )}
+              <Text style={[styles.calcDisplayAmt, { color: accentColor }]}>₹ {amount || '0'}</Text>
+            </View>
+            {/* Grid */}
+            <View style={{ flexDirection: 'row' }}>
+              <View style={{ flex: 3, flexDirection: 'row', flexWrap: 'wrap' }}>
+                {CALC_DIGIT_KEYS.map((key) => (
+                  <TouchableOpacity
+                    key={key}
+                    style={[styles.calcKey, { width: '33.33%', backgroundColor: t.surface, borderBottomWidth: 1, borderRightWidth: 1, borderColor: t.border }]}
+                    onPress={() => handleCalcKey(key)}
+                  >
+                    <Text style={[styles.calcKeyText, { color: key === '⌫' ? Colors.expense : t.text }]}>{key}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={{ width: 80, borderLeftWidth: 1, borderLeftColor: t.border }}>
+                {CALC_OP_KEYS.map((key, i) => (
+                  <TouchableOpacity
+                    key={key}
+                    style={[
+                      styles.calcOpKey,
+                      {
+                        flex: key === '=' ? 2 : 1,
+                        borderTopWidth: i > 0 ? 1 : 0,
+                        borderTopColor: t.border,
+                        backgroundColor: key === '=' ? accentColor : calcOperator === key ? Colors.primaryDim : t.surface,
+                      },
+                    ]}
+                    onPress={() => handleCalcKey(key)}
+                  >
+                    <Text style={[styles.calcKeyText, { color: key === '=' ? '#fff' : calcOperator === key ? Colors.primary : t.text, fontWeight: '600' }]}>
+                      {key}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Account Picker Modal — From */}
+      <Modal visible={showAccModal} transparent animationType="slide" onRequestClose={() => setShowAccModal(false)}>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowAccModal(false)}>
+          <View style={[styles.accSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+            <Text style={[styles.sheetTitle, { color: t.text }]}>Select Account</Text>
+            {dbAccounts.map((acc) => {
+              const isCredit = acc.type === 'credit';
+              const usedPct = isCredit && acc.creditLimit && acc.creditLimit > 0
+                ? Math.min(100, Math.round((Math.abs(acc.balance) / acc.creditLimit) * 100))
+                : null;
+              return (
+                <TouchableOpacity
+                  key={acc.id}
+                  style={[styles.accRow, { borderBottomColor: t.border }]}
+                  onPress={() => { setAccountId(acc.id); setShowAccModal(false); }}
+                >
+                  <Text style={{ fontSize: 24, marginRight: 14 }}>{acc.icon}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
+                    <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>
+                    {usedPct !== null && (
+                      <View style={{ marginTop: 6 }}>
+                        <View style={[styles.miniProgressBg, { backgroundColor: t.border }]}>
+                          <View style={[styles.miniProgressFill, { width: `${usedPct}%`, backgroundColor: usedPct > 80 ? Colors.expense : Colors.warning }]} />
+                        </View>
+                        <Text style={{ fontSize: 10, color: t.textMuted, marginTop: 2 }}>{usedPct}% of ₹{acc.creditLimit!.toLocaleString('en-IN')} used</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={{ alignItems: 'flex-end', marginLeft: 10 }}>
+                    <Text style={[styles.accRowBal, { color: acc.balance < 0 ? Colors.expense : t.text }]}>
+                      {fmtBalance(acc.balance)}
+                    </Text>
+                    {accountId === acc.id && <Text style={{ color: Colors.primary, marginTop: 4 }}>✓</Text>}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Account Picker Modal — To (transfer) */}
+      <Modal visible={showToAccModal} transparent animationType="slide" onRequestClose={() => setShowToAccModal(false)}>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowToAccModal(false)}>
+          <View style={[styles.accSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+            <Text style={[styles.sheetTitle, { color: t.text }]}>To Account</Text>
+            {dbAccounts.filter((a) => a.id !== accountId).map((acc) => {
+              const isCredit = acc.type === 'credit';
+              const usedPct = isCredit && acc.creditLimit && acc.creditLimit > 0
+                ? Math.min(100, Math.round((Math.abs(acc.balance) / acc.creditLimit) * 100))
+                : null;
+              return (
+                <TouchableOpacity
+                  key={acc.id}
+                  style={[styles.accRow, { borderBottomColor: t.border }]}
+                  onPress={() => { setToAccountId(acc.id); setShowToAccModal(false); }}
+                >
+                  <Text style={{ fontSize: 24, marginRight: 14 }}>{acc.icon}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
+                    <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>
+                    {usedPct !== null && (
+                      <View style={{ marginTop: 6 }}>
+                        <View style={[styles.miniProgressBg, { backgroundColor: t.border }]}>
+                          <View style={[styles.miniProgressFill, { width: `${usedPct}%`, backgroundColor: usedPct > 80 ? Colors.expense : Colors.warning }]} />
+                        </View>
+                        <Text style={{ fontSize: 10, color: t.textMuted, marginTop: 2 }}>{usedPct}% of ₹{acc.creditLimit!.toLocaleString('en-IN')} used</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={{ alignItems: 'flex-end', marginLeft: 10 }}>
+                    <Text style={[styles.accRowBal, { color: acc.balance < 0 ? Colors.expense : t.text }]}>
+                      {fmtBalance(acc.balance)}
+                    </Text>
+                    {toAccountId === acc.id && <Text style={{ color: Colors.primary, marginTop: 4 }}>✓</Text>}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Quick-add Category Modal */}
+      <Modal visible={showAddCat} transparent animationType="slide" onRequestClose={() => setShowAddCat(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setShowAddCat(false)} />
+          <View style={[styles.addCatSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+            <Text style={[styles.sheetTitle, { color: t.text }]}>New Category</Text>
+            <View style={styles.addCatRow}>
+              <TextInput
+                style={[styles.emojiInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={newCatEmoji}
+                onChangeText={setNewCatEmoji}
+                maxLength={2}
+                textAlign="center"
+                autoCorrect={false}
+              />
+              <TextInput
+                style={[styles.catNameInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                placeholder="Category name"
+                placeholderTextColor={t.textMuted}
+                value={newCatName}
+                onChangeText={setNewCatName}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleAddCategory}
+              />
+            </View>
+            <TouchableOpacity
+              style={[styles.addCatConfirm, { backgroundColor: accentColor }]}
+              onPress={handleAddCategory}
+            >
+              <Text style={styles.saveBtnText}>Add Category</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -553,21 +797,56 @@ const styles = StyleSheet.create({
   currencySymbol: { fontSize: 24, marginRight: 8, fontWeight: '300' },
   amountText: { flex: 1, fontSize: 42, fontWeight: '700', letterSpacing: -1 },
   calcToggle: { fontSize: 14 },
-  calcGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
-    marginBottom: 20,
-    gap: 1,
-  },
+  calcContext: { fontSize: 13, fontWeight: '400', marginBottom: 2 },
   calcKey: {
-    width: '33.33%',
-    paddingVertical: 16,
+    paddingVertical: 18,
     alignItems: 'center',
   },
+  calcOpKey: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   calcKeyText: { fontSize: 20, fontWeight: '400' },
+  // Calculator modal
+  calcModalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'flex-end',
+  },
+  calcModalSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    overflow: 'hidden',
+  },
+  calcDisplay: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    alignItems: 'flex-end',
+  },
+  calcDisplayAmt: {
+    fontSize: 36,
+    fontWeight: '700',
+    letterSpacing: -1,
+  },
+  // Mini credit utilization bar
+  miniProgressBg: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  miniProgressFill: {
+    height: 4,
+    borderRadius: 2,
+  },
+  saveBtn: {
+    borderRadius: 16,
+    paddingVertical: 16,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  saveBtnText: { fontSize: 17, fontWeight: '700', color: '#fff' },
   fieldLabel: {
     fontSize: 12,
     fontWeight: '600',
@@ -575,26 +854,104 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginBottom: 10,
   },
-  chipScroll: { marginHorizontal: -20, paddingHorizontal: 20, marginBottom: 20 },
+  // Category grid
+  catGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 20,
+  },
   catChip: {
-    width: 76,
+    width: '22%',
+    flexGrow: 1,
+    maxWidth: 90,
     paddingVertical: 10,
     borderRadius: 14,
     borderWidth: 1.5,
-    marginRight: 10,
     alignItems: 'center',
   },
-  catLabel: { fontSize: 11, fontWeight: '500' },
-  accChip: {
+  catLabel: { fontSize: 11, fontWeight: '500', textAlign: 'center' },
+  // Account picker button
+  accPickerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    marginRight: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 20,
   },
-  accLabel: { fontSize: 13, fontWeight: '500' },
+  accPickerName: { fontSize: 15, fontWeight: '600' },
+  accPickerBal: { fontSize: 12, marginTop: 2 },
+  accPickerChevron: { fontSize: 22, fontWeight: '300' },
+  // Account picker modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  accSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 32,
+    paddingTop: 12,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    paddingHorizontal: 20,
+    marginBottom: 8,
+  },
+  accRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  accRowName: { fontSize: 15, fontWeight: '600' },
+  accRowType: { fontSize: 12, marginTop: 2, textTransform: 'capitalize' },
+  accRowBal: { fontSize: 15, fontWeight: '600' },
+  // Quick-add category modal
+  addCatSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 32,
+    paddingTop: 12,
+    paddingHorizontal: 20,
+  },
+  addCatRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  emojiInput: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    borderWidth: 1,
+    fontSize: 24,
+  },
+  catNameInput: {
+    flex: 1,
+    height: 56,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 15,
+  },
+  addCatConfirm: {
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
   dateRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -617,3 +974,4 @@ const styles = StyleSheet.create({
   },
   emptyHint: { fontSize: 13, marginBottom: 20, fontStyle: 'italic' },
 });
+

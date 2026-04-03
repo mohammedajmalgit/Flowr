@@ -73,6 +73,8 @@ type CatItem = { label: string; color: string; amount: number; pct: number };
 export default function DashboardScreen() {
   const t = useTheme();
   const [period, setPeriod] = useState<Period>('Month');
+  const [showHidden, setShowHidden] = useState(false);
+  const [hiddenCount, setHiddenCount] = useState(0);
   const [netWorth, setNetWorth] = useState(0);
   const [assets, setAssets] = useState(0);
   const [liabilities, setLiabilities] = useState(0);
@@ -87,11 +89,14 @@ export default function DashboardScreen() {
 
     // Net worth from accounts
     const accs = await db
-      .select({ balance: accounts.balance })
+      .select({ balance: accounts.balance, isExcluded: accounts.isExcluded })
       .from(accounts)
       .where(eq(accounts.isArchived, false));
-    const totalAssets = accs.filter((a) => a.balance >= 0).reduce((s, a) => s + a.balance, 0);
-    const totalLiab = accs.filter((a) => a.balance < 0).reduce((s, a) => s + Math.abs(a.balance), 0);
+    const hidden = accs.filter((a) => a.isExcluded).length;
+    setHiddenCount(hidden);
+    const visibleAccs = showHidden ? accs : accs.filter((a) => !a.isExcluded);
+    const totalAssets = visibleAccs.filter((a) => a.balance >= 0).reduce((s, a) => s + a.balance, 0);
+    const totalLiab = visibleAccs.filter((a) => a.balance < 0).reduce((s, a) => s + Math.abs(a.balance), 0);
     setAssets(totalAssets);
     setLiabilities(totalLiab);
     setNetWorth(totalAssets - totalLiab);
@@ -151,7 +156,7 @@ export default function DashboardScreen() {
       .orderBy(desc(transactions.date))
       .limit(5);
     setRecentTx(recent as RecentTx[]);
-  }, [period]);
+  }, [period, showHidden]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
@@ -176,6 +181,13 @@ export default function DashboardScreen() {
         <View style={[styles.netWorthCard, { backgroundColor: Colors.primary }]}>
           <Text style={styles.netWorthLabel}>Net Worth</Text>
           <Text style={styles.netWorthAmount}>{fmt(netWorth)}</Text>
+          {hiddenCount > 0 && (
+            <TouchableOpacity onPress={() => setShowHidden((v) => !v)} style={styles.hiddenToggle}>
+              <Text style={styles.hiddenToggleText}>
+                {showHidden ? `Showing all accounts  ▴` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden  ▾`}
+              </Text>
+            </TouchableOpacity>
+          )}
           <View style={styles.netWorthRow}>
             <View style={styles.netWorthItem}>
               <Text style={styles.netWorthItemLabel}>↑ Assets</Text>
@@ -342,6 +354,8 @@ const styles = StyleSheet.create({
     letterSpacing: -1,
     marginBottom: 20,
   },
+  hiddenToggle: { alignSelf: 'flex-start', marginBottom: 12 },
+  hiddenToggleText: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '500' },
   netWorthRow: { flexDirection: 'row', alignItems: 'center' },
   netWorthItem: { flex: 1 },
   netWorthItemLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginBottom: 2 },

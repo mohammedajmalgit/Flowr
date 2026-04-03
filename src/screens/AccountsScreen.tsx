@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { accounts } from '../db/schema';
+import { accounts, custodyEntries } from '../db/schema';
 import type { Account } from '../db/schema';
 import type { MainTabNav } from '../navigation/types';
 import { eq, asc } from 'drizzle-orm';
@@ -86,6 +86,7 @@ type FormState = {
   creditLimit: string;
   statementDay: string;
   dueDateDay: string;
+  isExcluded: boolean;
 };
 
 const emptyForm = (): FormState => ({
@@ -96,6 +97,7 @@ const emptyForm = (): FormState => ({
   creditLimit: '',
   statementDay: '',
   dueDateDay: '',
+  isExcluded: false,
 });
 
 export default function AccountsScreen() {
@@ -105,6 +107,8 @@ export default function AccountsScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
+  const [custodySums, setCustodySums] = useState<Record<string, number>>({});
+  const [expandedCcId, setExpandedCcId] = useState<string | null>(null);
 
   const loadAccounts = useCallback(async () => {
     const db = getDb();
@@ -114,6 +118,14 @@ export default function AccountsScreen() {
       .where(eq(accounts.isArchived, false))
       .orderBy(asc(accounts.createdAt));
     setAccountList(rows);
+
+    // Compute per-account custody sums (positive = holding for others)
+    const entries = await db.select().from(custodyEntries);
+    const sums: Record<string, number> = {};
+    for (const e of entries) {
+      sums[e.accountId] = (sums[e.accountId] ?? 0) + e.amount;
+    }
+    setCustodySums(sums);
   }, []);
 
   useEffect(() => {
@@ -136,6 +148,7 @@ export default function AccountsScreen() {
       creditLimit: acc.creditLimit != null ? String(acc.creditLimit) : '',
       statementDay: acc.statementDay != null ? String(acc.statementDay) : '',
       dueDateDay: acc.dueDateDay != null ? String(acc.dueDateDay) : '',
+      isExcluded: acc.isExcluded,
     });
     setModalVisible(true);
   };
@@ -167,6 +180,7 @@ export default function AccountsScreen() {
           creditLimit: isCredit ? (parseFloat(form.creditLimit) || null) : null,
           statementDay: isCredit ? (parseInt(form.statementDay, 10) || null) : null,
           dueDateDay: isCredit ? (parseInt(form.dueDateDay, 10) || null) : null,
+          isExcluded: form.isExcluded,
           updatedAt: now,
         })
         .where(eq(accounts.id, editingId));
@@ -184,6 +198,7 @@ export default function AccountsScreen() {
         creditLimit: isCredit ? (parseFloat(form.creditLimit) || null) : null,
         statementDay: isCredit ? (parseInt(form.statementDay, 10) || null) : null,
         dueDateDay: isCredit ? (parseInt(form.dueDateDay, 10) || null) : null,
+        isExcluded: form.isExcluded,
         isArchived: false,
         createdAt: now,
         updatedAt: now,
@@ -218,7 +233,6 @@ export default function AccountsScreen() {
     .filter((a) => a.balance < 0)
     .reduce((s, a) => s + Math.abs(a.balance), 0);
   const netWorth = totalAssets - totalLiabilities;
-  const creditAccounts = accountList.filter((a) => a.type === 'credit');
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -270,118 +284,185 @@ export default function AccountsScreen() {
         {accountList.map((acc) => {
           const color = TYPE_COLORS[acc.type as AccountType] ?? '#8A8AA0';
           const isCredit = acc.type === 'credit';
+          const isExpanded = expandedCcId === acc.id;
+          const custodyHeld = custodySums[acc.id] ?? 0;
+          const hasCustody = custodyHeld > 0;
+
           const subtitle = acc.accountNumber
             ? `····  ${acc.accountNumber}`
             : acc.type.charAt(0).toUpperCase() + acc.type.slice(1);
+
+          const creditUsedPct = isCredit && acc.creditLimit && acc.creditLimit > 0
+            ? Math.min(100, Math.round((Math.abs(acc.balance) / acc.creditLimit) * 100))
+            : null;
+
+          // CC expanded data
+          let outstanding = 0, limit = 0, usedPct = 0, minDue = 0;
+          let cycleLabel: string | null = null, dueDateLabel: string | null = null;
+          let daysUntilDue: number | null = null, dueDateColor = t.text;
+          if (isCredit) {
+            outstanding = Math.abs(acc.balance);
+            limit = acc.creditLimit ?? 0;
+            usedPct = limit > 0 ? Math.min(100, Math.round((outstanding / limit) * 100)) : 0;
+            minDue = Math.round(outstanding * 0.05);
+            if (acc.statementDay && acc.dueDateDay) {
+              const { lastClose, nextClose, dueDate } = computeCcCycle(acc.statementDay, acc.dueDateDay);
+              cycleLabel = `${shortDate(lastClose)} – ${shortDate(nextClose)}`;
+              dueDateLabel = shortDate(dueDate);
+              daysUntilDue = Math.ceil((dueDate.getTime() - Date.now()) / 86400000);
+              dueDateColor = daysUntilDue < 0 ? Colors.expense : daysUntilDue <= 7 ? Colors.warning : t.text;
+            }
+          }
+
           return (
             <TouchableOpacity
               key={acc.id}
               style={[styles.accountCard, { backgroundColor: t.card, borderColor: t.border }]}
-              onPress={() => openEdit(acc)}
+              onPress={() => {
+                if (isCredit) {
+                  setExpandedCcId(isExpanded ? null : acc.id);
+                } else {
+                  openEdit(acc);
+                }
+              }}
               onLongPress={() => confirmDelete(acc)}
               activeOpacity={0.7}
             >
-              <View style={[styles.accountIconBox, { backgroundColor: color + '22' }]}>
-                <Text style={{ fontSize: 22 }}>{acc.icon}</Text>
-              </View>
-              <View style={styles.accountInfo}>
-                <Text style={[styles.accountName, { color: t.text }]}>{acc.name}</Text>
-                <Text style={[styles.accountBank, { color: t.textMuted }]}>
-                  {subtitle}{'  ·  Hold to delete'}
-                </Text>
-              </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.accountBalance, { color: isCredit ? Colors.expense : t.text }]}>
-                  {isCredit ? '−' : ''}{fmt(Math.abs(acc.balance))}
-                </Text>
-                <View style={[styles.typeBadge, { backgroundColor: color + '22' }]}>
-                  <Text style={[styles.typeBadgeText, { color }]}>
-                    {acc.type.charAt(0).toUpperCase() + acc.type.slice(1)}
-                  </Text>
+              {/* Top row */}
+              <View style={styles.accountCardRow}>
+                <View style={[styles.accountIconBox, { backgroundColor: color + '22' }]}>
+                  <Text style={{ fontSize: 22 }}>{acc.icon}</Text>
                 </View>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-
-        {/* Credit Card Details */}
-        {creditAccounts.map((acc) => {
-          const outstanding = Math.abs(acc.balance);
-          const limit = acc.creditLimit ?? 0;
-          const usedPct = limit > 0 ? Math.min(100, Math.round((outstanding / limit) * 100)) : 0;
-          const minDue = Math.round(outstanding * 0.05);
-
-          let cycleLabel: string | null = null;
-          let dueDateLabel: string | null = null;
-          let daysUntilDue: number | null = null;
-          if (acc.statementDay && acc.dueDateDay) {
-            const { lastClose, nextClose, dueDate } = computeCcCycle(acc.statementDay, acc.dueDateDay);
-            cycleLabel = `${shortDate(lastClose)} – ${shortDate(nextClose)}`;
-            dueDateLabel = shortDate(dueDate);
-            daysUntilDue = Math.ceil((dueDate.getTime() - Date.now()) / 86400000);
-          }
-
-          const dueDateColor =
-            daysUntilDue == null
-              ? t.text
-              : daysUntilDue < 0
-                ? Colors.expense
-                : daysUntilDue <= 7
-                  ? Colors.warning
-                  : t.text;
-
-          return (
-            <View
-              key={`cc_${acc.id}`}
-              style={[styles.ccCard, { backgroundColor: t.card, borderColor: t.border }]}
-            >
-              <Text style={[styles.ccTitle, { color: t.text }]}>{acc.name}</Text>
-              <View style={styles.ccRow}>
-                <View style={styles.ccItem}>
-                  <Text style={[styles.ccLabel, { color: t.textMuted }]}>Outstanding</Text>
-                  <Text style={[styles.ccValue, { color: Colors.expense }]}>
-                    ₹{outstanding.toLocaleString('en-IN')}
-                  </Text>
-                </View>
-                <View style={styles.ccItem}>
-                  <Text style={[styles.ccLabel, { color: t.textMuted }]}>Min Due (5%)</Text>
-                  <Text style={[styles.ccValue, { color: Colors.warning }]}>
-                    ₹{minDue.toLocaleString('en-IN')}
-                  </Text>
-                </View>
-                <View style={styles.ccItem}>
-                  <Text style={[styles.ccLabel, { color: t.textMuted }]}>Due</Text>
-                  <Text style={[styles.ccValue, { color: dueDateColor }]}>
-                    {dueDateLabel
-                      ? `${dueDateLabel}${daysUntilDue != null ? ` (${daysUntilDue}d)` : ''}`
-                      : '—'}
-                  </Text>
-                </View>
-              </View>
-              {cycleLabel && (
-                <Text style={[styles.ccCycle, { color: t.textMuted }]}>
-                  Statement: {cycleLabel}
-                </Text>
-              )}
-              {limit > 0 && (
-                <>
-                  <View style={[styles.ccProgressBg, { backgroundColor: t.surface }]}>
-                    <View
-                      style={[
-                        styles.ccProgressFill,
-                        { width: `${usedPct}%`, backgroundColor: Colors.expense },
-                      ]}
-                    />
+                <View style={styles.accountInfo}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={[styles.accountName, { color: t.text }]}>{acc.name}</Text>
+                    {acc.isExcluded && (
+                      <Text style={{ fontSize: 12, color: t.textMuted }}>⊘</Text>
+                    )}
                   </View>
-                  <View style={styles.ccLimitRow}>
-                    <Text style={[styles.ccLimitLabel, { color: t.textMuted }]}>
-                      ₹{outstanding.toLocaleString('en-IN')} of ₹{limit.toLocaleString('en-IN')} used
+                  <Text style={[styles.accountBank, { color: t.textMuted }]}>
+                    {subtitle}{'  ·  '}{isCredit ? 'Tap to expand' : 'Hold to delete'}
+                  </Text>
+                  {/* Mini credit bar — collapsed state only */}
+                  {creditUsedPct !== null && !isExpanded && (
+                    <View style={{ marginTop: 8 }}>
+                      <View style={[styles.creditBar, { backgroundColor: t.surface }]}>
+                        <View
+                          style={[
+                            styles.creditBarFill,
+                            {
+                              width: `${creditUsedPct}%`,
+                              backgroundColor: creditUsedPct > 80 ? Colors.expense : creditUsedPct > 50 ? Colors.warning : Colors.income,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[styles.creditBarLabel, { color: t.textMuted }]}>
+                        {creditUsedPct}% of ₹{acc.creditLimit!.toLocaleString('en-IN')} used
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.accountBalance, { color: isCredit ? Colors.expense : t.text }]}>
+                    {isCredit ? '−' : ''}{fmt(Math.abs(acc.balance))}
+                  </Text>
+                  <View style={[styles.typeBadge, { backgroundColor: color + '22' }]}>
+                    <Text style={[styles.typeBadgeText, { color }]}>
+                      {acc.type.charAt(0).toUpperCase() + acc.type.slice(1)}
                     </Text>
-                    <Text style={[styles.ccLimitPct, { color: Colors.expense }]}>{usedPct}%</Text>
                   </View>
-                </>
+                  {isCredit && (
+                    <Text style={{ fontSize: 12, color: t.textMuted, marginTop: 6 }}>
+                      {isExpanded ? '▴' : '▾'}
+                    </Text>
+                  )}
+                </View>
+              </View>
+
+              {/* Custody breakdown row */}
+              {hasCustody && (
+                <View style={[styles.custodyBreakdown, { borderTopColor: t.border }]}>
+                  <View style={styles.custodyBreakdownItem}>
+                    <Text style={[styles.custodyBreakdownLabel, { color: t.textMuted }]}>Mine</Text>
+                    <Text style={[styles.custodyBreakdownValue, { color: t.text }]}>
+                      {fmt(acc.balance)}
+                    </Text>
+                  </View>
+                  <View style={[styles.custodyBreakdownDivider, { backgroundColor: t.border }]} />
+                  <View style={styles.custodyBreakdownItem}>
+                    <Text style={[styles.custodyBreakdownLabel, { color: t.textMuted }]}>Custody</Text>
+                    <Text style={[styles.custodyBreakdownValue, { color: '#FBBF24' }]}>
+                      {fmt(custodyHeld)}
+                    </Text>
+                  </View>
+                  <View style={[styles.custodyBreakdownDivider, { backgroundColor: t.border }]} />
+                  <View style={styles.custodyBreakdownItem}>
+                    <Text style={[styles.custodyBreakdownLabel, { color: t.textMuted }]}>Total</Text>
+                    <Text style={[styles.custodyBreakdownValue, { color: t.text }]}>
+                      {fmt(acc.balance + custodyHeld)}
+                    </Text>
+                  </View>
+                </View>
               )}
-            </View>
+
+              {/* Expanded CC details */}
+              {isCredit && isExpanded && (
+                <View style={[styles.ccExpanded, { borderTopColor: t.border }]}>
+                  <View style={styles.ccRow}>
+                    <View style={styles.ccItem}>
+                      <Text style={[styles.ccLabel, { color: t.textMuted }]}>Outstanding</Text>
+                      <Text style={[styles.ccValue, { color: Colors.expense }]}>
+                        ₹{outstanding.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                    <View style={styles.ccItem}>
+                      <Text style={[styles.ccLabel, { color: t.textMuted }]}>Min Due (5%)</Text>
+                      <Text style={[styles.ccValue, { color: Colors.warning }]}>
+                        ₹{minDue.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                    <View style={styles.ccItem}>
+                      <Text style={[styles.ccLabel, { color: t.textMuted }]}>Due</Text>
+                      <Text style={[styles.ccValue, { color: dueDateColor }]}>
+                        {dueDateLabel
+                          ? `${dueDateLabel}${daysUntilDue != null ? ` (${daysUntilDue}d)` : ''}`
+                          : '—'}
+                      </Text>
+                    </View>
+                  </View>
+                  {cycleLabel && (
+                    <Text style={[styles.ccCycle, { color: t.textMuted }]}>
+                      Statement: {cycleLabel}
+                    </Text>
+                  )}
+                  {limit > 0 && (
+                    <>
+                      <View style={[styles.ccProgressBg, { backgroundColor: t.surface }]}>
+                        <View
+                          style={[
+                            styles.ccProgressFill,
+                            { width: `${usedPct}%`, backgroundColor: Colors.expense },
+                          ]}
+                        />
+                      </View>
+                      <View style={styles.ccLimitRow}>
+                        <Text style={[styles.ccLimitLabel, { color: t.textMuted }]}>
+                          ₹{outstanding.toLocaleString('en-IN')} of ₹{limit.toLocaleString('en-IN')} used
+                        </Text>
+                        <Text style={[styles.ccLimitPct, { color: Colors.expense }]}>{usedPct}%</Text>
+                      </View>
+                    </>
+                  )}
+                  <TouchableOpacity
+                    style={[styles.ccEditBtn, { borderColor: t.border }]}
+                    onPress={() => openEdit(acc)}
+                  >
+                    <Text style={[styles.ccEditBtnText, { color: t.textMuted }]}>Edit Account</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </TouchableOpacity>
           );
         })}
 
@@ -447,6 +528,21 @@ export default function AccountsScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
+
+              {/* Exclude from dashboard */}
+              <TouchableOpacity
+                style={[styles.excludeRow, { borderColor: t.border }]}
+                onPress={() => setForm((f) => ({ ...f, isExcluded: !f.isExcluded }))}
+                activeOpacity={0.7}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.excludeLabel, { color: t.text }]}>Exclude from dashboard total</Text>
+                  <Text style={[styles.excludeDesc, { color: t.textMuted }]}>Balance won't count in net worth</Text>
+                </View>
+                <View style={[styles.toggle, { backgroundColor: form.isExcluded ? Colors.primary : t.border }]}>
+                  <View style={[styles.toggleThumb, { transform: [{ translateX: form.isExcluded ? 18 : 2 }] }]} />
+                </View>
+              </TouchableOpacity>
 
               {/* Name */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>NAME</Text>
@@ -611,12 +707,14 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 60 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
   accountCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
     borderRadius: 16,
     borderWidth: 1,
     padding: 16,
     marginBottom: 10,
+  },
+  accountCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   accountIconBox: {
     width: 48,
@@ -721,4 +819,54 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
   },
   saveBtnText: { fontSize: 15, fontWeight: '700', color: '#fff' },
+  creditBar: { height: 5, borderRadius: 3, overflow: 'hidden' },
+  creditBarFill: { height: 5, borderRadius: 3 },
+  creditBarLabel: { fontSize: 10, marginTop: 3 },
+  custodyBreakdown: {
+    flexDirection: 'row',
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
+  custodyBreakdownItem: { flex: 1, alignItems: 'center' },
+  custodyBreakdownLabel: { fontSize: 10, marginBottom: 3 },
+  custodyBreakdownValue: { fontSize: 13, fontWeight: '600' },
+  custodyBreakdownDivider: { width: 1, marginHorizontal: 8 },
+  ccExpanded: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
+  ccEditBtn: {
+    marginTop: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  ccEditBtnText: { fontSize: 13, fontWeight: '500' },
+  excludeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    marginTop: 16,
+  },
+  excludeLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
+  excludeDesc: { fontSize: 12 },
+  toggle: {
+    width: 42,
+    height: 26,
+    borderRadius: 13,
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+  toggleThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#fff',
+  },
 });

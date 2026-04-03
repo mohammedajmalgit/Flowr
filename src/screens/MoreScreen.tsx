@@ -17,7 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
-import { transactions, accounts, categories, emis, splits, payments, people, recurring } from '../db/schema';
+import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries } from '../db/schema';
 import { and, gte, lte } from 'drizzle-orm';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -31,6 +31,7 @@ const MENU_ITEMS: {
 }[] = [
   { id: 'Budget', label: 'Budgets', desc: 'Set category limits', emoji: '🎯', color: '#818CF8' },
   { id: 'Categories', label: 'Categories', desc: 'Manage income & expense', emoji: '🏷️', color: '#34D399' },
+  { id: 'Custody', label: 'Custody', desc: 'Track money held for others', emoji: '🤲', color: '#34D399' },
   { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', emoji: '🤝', color: '#60A5FA' },
   { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', emoji: '📈', color: '#FBBF24' },
   { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', emoji: '🔁', color: '#F87171' },
@@ -38,7 +39,7 @@ const MENU_ITEMS: {
   { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#8A8AA0' },
 ];
 
-type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring';
+type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody';
 
 const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: string }[] = [
   { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', emoji: '💸' },
@@ -46,7 +47,8 @@ const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: str
   { key: 'categories', label: 'Categories', desc: 'Income & expense categories', emoji: '🏷️' },
   { key: 'emis', label: 'EMIs', desc: 'Active loan installments', emoji: '📋' },
   { key: 'splits', label: 'Splits & Payments', desc: 'Shared expense records', emoji: '🤝' },
-  { key: 'people', label: 'People', desc: 'Contacts used for splits', emoji: '👥' },
+  { key: 'custody', label: 'Custody', desc: 'Money held on behalf of others', emoji: '🤲' },
+  { key: 'people', label: 'People', desc: 'Contacts used for splits & custody', emoji: '👥' },
   { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', emoji: '🔁' },
 ];
 
@@ -134,6 +136,7 @@ export default function MoreScreen() {
               // Order matters for FK constraints — delete dependents before parents
               if (selected.has('payments')) { await db.delete(payments); }
               if (selected.has('splits')) { await db.delete(splits); }
+              if (selected.has('custody')) { await db.delete(custodyEntries); }
               if (selected.has('transactions')) { await db.delete(transactions); }
               if (selected.has('emis')) { await db.delete(emis); }
               if (selected.has('recurring')) { await db.delete(recurring); }

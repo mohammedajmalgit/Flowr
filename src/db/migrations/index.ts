@@ -110,4 +110,20 @@ FOREIGN KEY (\`recurring_id\`) REFERENCES \`recurring\`(\`id\`) ON UPDATE no act
 
   // 0001 — add account_number column to accounts
   `ALTER TABLE \`accounts\` ADD COLUMN \`account_number\` text`,
+
+  // 0002 — custody ledger table
+  `CREATE TABLE \`custody_entries\` (
+\`id\` text PRIMARY KEY NOT NULL,
+\`person_id\` text NOT NULL,
+\`account_id\` text NOT NULL,
+\`amount\` real NOT NULL,
+\`date\` integer NOT NULL,
+\`notes\` text,
+\`created_at\` integer NOT NULL,
+FOREIGN KEY (\`person_id\`) REFERENCES \`people\`(\`id\`) ON UPDATE no action ON DELETE no action,
+FOREIGN KEY (\`account_id\`) REFERENCES \`accounts\`(\`id\`) ON UPDATE no action ON DELETE no action
+)`,
+
+  // 0003 — exclude account from dashboard total
+  `ALTER TABLE \`accounts\` ADD COLUMN \`is_excluded\` integer DEFAULT false NOT NULL`,
 ];

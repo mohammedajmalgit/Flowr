@@ -19,6 +19,7 @@ export const accounts = sqliteTable('accounts', {
   dueDateDay: integer('due_date_day'),      // day-of-month payment due
   creditLimit: real('credit_limit'),
   isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
+  isExcluded: integer('is_excluded', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });
@@ -145,6 +146,20 @@ export const payments = sqliteTable('payments', {
 });
 
 // ---------------------------------------------------------------------------
+// custody_entries
+// ---------------------------------------------------------------------------
+export const custodyEntries = sqliteTable('custody_entries', {
+  id: text('id').primaryKey(),
+  personId: text('person_id').notNull().references(() => people.id),
+  accountId: text('account_id').notNull().references(() => accounts.id),
+  // positive = user received money from person, negative = returned
+  amount: real('amount').notNull(),
+  date: integer('date', { mode: 'timestamp' }).notNull(),
+  notes: text('notes'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+});
+
+// ---------------------------------------------------------------------------
 // TypeScript inferred types
 // ---------------------------------------------------------------------------
 export type Account = typeof accounts.$inferSelect;
@@ -170,3 +185,6 @@ export type NewSplit = typeof splits.$inferInsert;
 
 export type Payment = typeof payments.$inferSelect;
 export type NewPayment = typeof payments.$inferInsert;
+
+export type CustodyEntry = typeof custodyEntries.$inferSelect;
+export type NewCustodyEntry = typeof custodyEntries.$inferInsert;

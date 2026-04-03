@@ -26,6 +26,7 @@ export type RootStackParamList = {
   MainTabs: undefined;
   Budget: undefined;
   Split: undefined;
+  Custody: undefined;
   Forecast: undefined;
   Recurring: undefined;
   Reports: undefined;
