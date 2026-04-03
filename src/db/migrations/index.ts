@@ -126,4 +126,15 @@ FOREIGN KEY (\`account_id\`) REFERENCES \`accounts\`(\`id\`) ON UPDATE no action
 
   // 0003 — exclude account from dashboard total
   `ALTER TABLE \`accounts\` ADD COLUMN \`is_excluded\` integer DEFAULT false NOT NULL`,
+
+  // 0004 — budgets table
+  `CREATE TABLE \`budgets\` (
+\`id\` text PRIMARY KEY NOT NULL,
+\`category_id\` text NOT NULL,
+\`period\` text DEFAULT 'monthly' NOT NULL,
+\`amount\` real NOT NULL,
+\`created_at\` integer NOT NULL,
+\`updated_at\` integer NOT NULL,
+FOREIGN KEY (\`category_id\`) REFERENCES \`categories\`(\`id\`) ON UPDATE no action ON DELETE no action
+)`,
 ];

@@ -38,18 +38,60 @@ function monthLabel(year: number, month: number): string {
   return `${MONTHS[month]} ${year}`;
 }
 
-// Does the recurring rule fire in this month?
-function recurringFiresInMonth(rule: Recurring, year: number, month: number): boolean {
-  if (!rule.isActive) return false;
-  const startDate = new Date(rule.startDate);
-  const endDate = rule.endDate ? new Date(rule.endDate) : null;
+// Returns the number of times a recurring rule fires within a given month.
+// daily  → every active day in the month
+// weekly → every occurrence of the rule's start day-of-week in the month
+// monthly → exactly 1
+// custom → floor(days_in_active_range / intervalDays), min 1
+function recurringFireCountInMonth(rule: Recurring, year: number, month: number): number {
+  if (!rule.isActive) return 0;
+
+  const startDate = rule.startDate instanceof Date ? rule.startDate : new Date(rule.startDate as any);
+  const endDate = rule.endDate
+    ? (rule.endDate instanceof Date ? rule.endDate : new Date(rule.endDate as any))
+    : null;
+
   const monthStart = new Date(year, month, 1);
-  const monthEnd = new Date(year, month + 1, 0);
+  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
 
-  if (startDate > monthEnd) return false;
-  if (endDate && endDate < monthStart) return false;
+  if (startDate > monthEnd) return 0;
+  if (endDate && endDate < monthStart) return 0;
 
-  return true; // simplified: if active and in date range, fires once per month
+  // Clamp to the active window inside this month
+  const effectiveStart = startDate > monthStart ? startDate : monthStart;
+  const effectiveEnd   = endDate && endDate < monthEnd ? endDate : monthEnd;
+
+  const msPerDay = 86_400_000;
+  const daysInRange = Math.floor((effectiveEnd.getTime() - effectiveStart.getTime()) / msPerDay) + 1;
+
+  switch (rule.frequency) {
+    case 'daily':
+      return daysInRange;
+
+    case 'weekly': {
+      // Count occurrences of the same day-of-week as startDate within the effective range
+      const targetDow = startDate.getDay();
+      const cursor = new Date(effectiveStart);
+      const daysUntilFirst = (targetDow - cursor.getDay() + 7) % 7;
+      cursor.setDate(cursor.getDate() + daysUntilFirst);
+      let count = 0;
+      while (cursor <= effectiveEnd) {
+        count++;
+        cursor.setDate(cursor.getDate() + 7);
+      }
+      return count;
+    }
+
+    case 'monthly':
+      return 1;
+
+    case 'custom': {
+      const interval = rule.intervalDays ?? 30;
+      return interval > 0 ? Math.max(1, Math.floor(daysInRange / interval)) : 1;
+    }
+  }
+
+  return 1;
 }
 
 // Is this EMI active in this month?
@@ -114,13 +156,16 @@ export default function ForecastScreen() {
   const activeRecurring = recurringList.filter((r) => r.isActive);
   const activeEmis = emiList.filter((e) => !e.isSettled);
 
+  // Estimate for this current month (used in summary header)
+  const thisYear = now.getFullYear();
+  const thisMonth = now.getMonth();
   const monthlyRecurringInflow = activeRecurring
     .filter((r) => r.type === 'income')
-    .reduce((s, r) => s + r.amount, 0);
+    .reduce((s, r) => s + r.amount * recurringFireCountInMonth(r, thisYear, thisMonth), 0);
 
   const monthlyRecurringOutflow = activeRecurring
     .filter((r) => r.type === 'expense')
-    .reduce((s, r) => s + r.amount, 0);
+    .reduce((s, r) => s + r.amount * recurringFireCountInMonth(r, thisYear, thisMonth), 0);
 
   // Generate month rows
   let runningBalance = currentBalance;
@@ -140,15 +185,18 @@ export default function ForecastScreen() {
     const recurItems: string[] = [];
     const emiItems: string[] = [];
 
-    // Recurring
+    // Recurring — multiply amount by actual fire count for this month
     for (const rule of activeRecurring) {
-      if (recurringFiresInMonth(rule, year, month)) {
+      const count = recurringFireCountInMonth(rule, year, month);
+      if (count > 0) {
+        const totalAmount = rule.amount * count;
         if (rule.type === 'income') {
-          inflow += rule.amount;
+          inflow += totalAmount;
         } else {
-          outflow += rule.amount;
+          outflow += totalAmount;
         }
-        recurItems.push(`${rule.label} (${fmt(rule.amount)})`);
+        const suffix = count > 1 ? ` ×${count}` : '';
+        recurItems.push(`${rule.label} (${fmt(totalAmount)}${suffix})`);
       }
     }
 

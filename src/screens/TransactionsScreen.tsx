@@ -174,29 +174,36 @@ export default function TransactionsScreen() {
     [activeTab, cursor, periodFrom, periodTo],
   );
 
+  const [loadError, setLoadError] = useState(false);
+
   const loadData = useCallback(async () => {
     if (!dateRange) return;
-    const db = getDb();
-    const rows = await db
-      .select({
-        id: transactions.id, type: transactions.type, amount: transactions.amount,
-        date: transactions.date, notes: transactions.notes, tags: transactions.tags,
-        catName: categories.name, catEmoji: categories.emoji, accName: accounts.name,
-        accountId: transactions.accountId, categoryId: transactions.categoryId,
-        toAccountId: transactions.toAccountId,
-      })
-      .from(transactions)
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-      .where(and(gte(transactions.date, dateRange.start), lte(transactions.date, dateRange.end)))
-      .orderBy(desc(transactions.date));
+    setLoadError(false);
+    try {
+      const db = getDb();
+      const rows = await db
+        .select({
+          id: transactions.id, type: transactions.type, amount: transactions.amount,
+          date: transactions.date, notes: transactions.notes, tags: transactions.tags,
+          catName: categories.name, catEmoji: categories.emoji, accName: accounts.name,
+          accountId: transactions.accountId, categoryId: transactions.categoryId,
+          toAccountId: transactions.toAccountId,
+        })
+        .from(transactions)
+        .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+        .where(and(gte(transactions.date, dateRange.start), lte(transactions.date, dateRange.end)))
+        .orderBy(desc(transactions.date));
 
-    setTxList(rows as TxRow[]);
-    setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
-    setExpense(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+      setTxList(rows as TxRow[]);
+      setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
+      setExpense(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
 
-    const allAccs = await db.select({ id: accounts.id, name: accounts.name }).from(accounts);
-    setAccNameMap(new Map(allAccs.map((a) => [a.id, a.name])));
+      const allAccs = await db.select({ id: accounts.id, name: accounts.name }).from(accounts);
+      setAccNameMap(new Map(allAccs.map((a) => [a.id, a.name])));
+    } catch (_e) {
+      setLoadError(true);
+    }
   }, [dateRange]);
 
   // Reload when date range changes OR when screen regains focus
@@ -356,6 +363,17 @@ export default function TransactionsScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {loadError && (
+        <TouchableOpacity
+          style={[styles.errorBanner, { backgroundColor: Colors.expenseDim, borderColor: Colors.expense }]}
+          onPress={loadData}
+        >
+          <Text style={{ color: Colors.expense, fontSize: 13, fontWeight: '600' }}>
+            Failed to load transactions — tap to retry
+          </Text>
+        </TouchableOpacity>
+      )}
 
       {/* Search bar */}
       {showSearch && (
@@ -599,6 +617,7 @@ export default function TransactionsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  errorBanner: { marginHorizontal: 20, marginBottom: 6, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     paddingHorizontal: 20, paddingVertical: 12,

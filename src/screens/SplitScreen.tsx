@@ -221,14 +221,14 @@ export default function SplitScreen() {
     setPersonRows(rows.filter((r) => r.splits.length > 0));
   }, []);
 
-  // Track if we already auto-opened the form for this fromTxParams navigation
-  const autoOpenedRef = useRef(false);
+  // Track the last txId we already auto-opened so re-focuses don't re-trigger it
+  const processedTxIdRef = useRef<string | null>(null);
 
   useFocusEffect(useCallback(() => {
-    autoOpenedRef.current = false; // reset on each focus
     loadData().then(() => {
-      if (fromTxParams?.existingTxId && !autoOpenedRef.current) {
-        autoOpenedRef.current = true;
+      const txId = fromTxParams?.existingTxId;
+      if (txId && txId !== processedTxIdRef.current) {
+        processedTxIdRef.current = txId;
         setNsParticipants([{ personId: '', share: '' }]);
         setNsEqualSplit(true);
         setNsMyShare('');
@@ -391,6 +391,9 @@ export default function SplitScreen() {
     }
 
     setNsSaving(true);
+    // Track whether we created a new transaction so we can roll it back on failure
+    let createdTxId: string | null = null;
+    let createdTxAccountId: string | null = null;
     try {
       const db = getDb();
       const now = new Date();
@@ -423,6 +426,8 @@ export default function SplitScreen() {
           updatedAt: now,
         });
         await db.update(accounts).set({ balance: sql`balance - ${total}`, updatedAt: now }).where(eq(accounts.id, nsAccountId));
+        createdTxId = txId;
+        createdTxAccountId = nsAccountId;
       }
 
       const n = validParticipants.length;
@@ -457,7 +462,22 @@ export default function SplitScreen() {
       setShowNewSplit(false);
       await loadData();
     } catch (e: any) {
-      Alert.alert('Error', e?.message ?? 'Failed to save.');
+      // Roll back the transaction we just created to avoid orphaned records
+      if (createdTxId) {
+        try {
+          const db = getDb();
+          const now = new Date();
+          await db.delete(transactions).where(eq(transactions.id, createdTxId));
+          if (createdTxAccountId) {
+            await db.update(accounts)
+              .set({ balance: sql`balance + ${total}`, updatedAt: now })
+              .where(eq(accounts.id, createdTxAccountId));
+          }
+        } catch (_rollbackErr) {
+          // Rollback failed — nothing more we can do
+        }
+      }
+      Alert.alert('Error', e?.message ?? 'Failed to save split. Any new transaction has been rolled back.');
     } finally {
       setNsSaving(false);
     }
@@ -893,13 +913,23 @@ export default function SplitScreen() {
                 {/* Total amount */}
                 <Text style={[styles.fieldLabel, { color: t.textMuted }]}>TOTAL AMOUNT (₹)</Text>
                 <TextInput
-                  style={[styles.input, styles.amtInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                  style={[
+                    styles.input, styles.amtInput,
+                    { backgroundColor: t.surface, color: t.text, borderColor: t.border },
+                    !!fromTxParams?.existingTxId && { opacity: 0.6 },
+                  ]}
                   value={nsTotal}
                   onChangeText={handleTotalChange}
                   keyboardType="decimal-pad"
                   placeholder="0.00"
                   placeholderTextColor={t.textMuted}
+                  editable={!fromTxParams?.existingTxId}
                 />
+                {!!fromTxParams?.existingTxId && (
+                  <Text style={{ color: t.textMuted, fontSize: 11, marginTop: 4 }}>
+                    Total is locked — already recorded in the linked transaction.
+                  </Text>
+                )}
 
                 {/* Split mode */}
                 <Text style={[styles.fieldLabel, { color: t.textMuted }]}>SPLIT MODE</Text>

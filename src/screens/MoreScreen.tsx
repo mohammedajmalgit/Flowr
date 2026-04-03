@@ -17,7 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
-import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries } from '../db/schema';
+import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets } from '../db/schema';
 import { and, gte, lte } from 'drizzle-orm';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -39,7 +39,7 @@ const MENU_ITEMS: {
   { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#8A8AA0' },
 ];
 
-type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody';
+type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody' | 'budgets';
 
 const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: string }[] = [
   { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', emoji: '💸' },
@@ -50,6 +50,7 @@ const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: str
   { key: 'custody', label: 'Custody', desc: 'Money held on behalf of others', emoji: '🤲' },
   { key: 'people', label: 'People', desc: 'Contacts used for splits & custody', emoji: '👥' },
   { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', emoji: '🔁' },
+  { key: 'budgets', label: 'Budgets', desc: 'Category spending limits', emoji: '🎯' },
 ];
 
 export default function MoreScreen() {
@@ -149,6 +150,7 @@ export default function MoreScreen() {
                 const { sql } = await import('drizzle-orm');
                 await db.update(accounts).set({ balance: sql`opening_balance` } as any);
               }
+              if (selected.has('budgets')) { await db.delete(budgets); }
               if (selected.has('categories')) { await db.delete(categories); }
               setShowResetModal(false);
               loadStats();

@@ -193,6 +193,30 @@ export default function RecurringScreen() {
   // Log recurring transaction now
   // ---------------------------------------------------------------------------
   async function handleLogNow(rule: Recurring) {
+    const now = new Date();
+
+    // Guard: rule already expired — don't log, just deactivate
+    if (rule.endDate && now > new Date(rule.endDate)) {
+      Alert.alert(
+        'Rule Expired',
+        `"${rule.label}" ended on ${shortDate(new Date(rule.endDate))} and has no more occurrences to log.`,
+        [
+          { text: 'OK' },
+          {
+            text: 'Deactivate',
+            onPress: async () => {
+              if (rule.isActive) {
+                const db = getDb();
+                await db.update(recurring).set({ isActive: false }).where(eq(recurring.id, rule.id));
+                loadData();
+              }
+            },
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert(
       'Log Now',
       `Log "${rule.label}" (${fmt(rule.amount)}) now?`,
@@ -201,37 +225,40 @@ export default function RecurringScreen() {
         {
           text: 'Log',
           onPress: async () => {
-            const db = getDb();
-            const now = new Date();
-            const newNextDue = computeNextDue(rule.nextDue, rule.frequency as FreqType, rule.intervalDays);
-            const isExpired = rule.endDate && newNextDue > rule.endDate;
+            try {
+              const db = getDb();
+              const logTime = new Date();
+              const txId = genId('tx');
 
-            await db.insert(transactions).values({
-              id: genId('tx'),
-              type: rule.type,
-              amount: rule.amount,
-              categoryId: rule.categoryId ?? null,
-              accountId: rule.accountId,
-              date: now,
-              notes: rule.label,
-              recurringId: rule.id,
-              createdAt: now,
-              updatedAt: now,
-            });
+              await db.insert(transactions).values({
+                id: txId,
+                type: rule.type,
+                amount: rule.amount,
+                categoryId: rule.categoryId ?? null,
+                accountId: rule.accountId,
+                date: logTime,
+                notes: rule.label,
+                recurringId: rule.id,
+                createdAt: logTime,
+                updatedAt: logTime,
+              });
 
-            const balanceDelta = rule.type === 'income' ? rule.amount : -rule.amount;
-            await db.update(accounts)
-              .set({ balance: sql`balance + ${balanceDelta}`, updatedAt: now })
-              .where(eq(accounts.id, rule.accountId));
+              const balanceDelta = rule.type === 'income' ? rule.amount : -rule.amount;
+              await db.update(accounts)
+                .set({ balance: sql`balance + ${balanceDelta}`, updatedAt: logTime })
+                .where(eq(accounts.id, rule.accountId));
 
-            await db.update(recurring)
-              .set({
-                nextDue: newNextDue,
-                isActive: isExpired ? false : rule.isActive,
-              })
-              .where(eq(recurring.id, rule.id));
+              const newNextDue = computeNextDue(rule.nextDue, rule.frequency as FreqType, rule.intervalDays);
+              const willExpire = rule.endDate && newNextDue > new Date(rule.endDate);
 
-            loadData();
+              await db.update(recurring)
+                .set({ nextDue: newNextDue, isActive: willExpire ? false : rule.isActive })
+                .where(eq(recurring.id, rule.id));
+
+              loadData();
+            } catch (e: any) {
+              Alert.alert('Error', e?.message ?? 'Failed to log transaction. Please try again.');
+            }
           },
         },
       ],

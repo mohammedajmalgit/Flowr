@@ -219,6 +219,19 @@ export default function CustodyScreen() {
       Alert.alert('Required', 'Please select an account.');
       return;
     }
+
+    // Guard: cannot return more than the current custody balance for this person
+    if (mode === 'returned') {
+      const person = persons.find((p) => p.id === selectedPersonId);
+      if (person && amt > person.balance + 0.01) {
+        Alert.alert(
+          'Exceeds Balance',
+          `${person.name}'s custody balance is ${fmtFull(Math.max(0, person.balance))}. You cannot return more than what you're holding.`,
+        );
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const db = getDb();

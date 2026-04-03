@@ -1,141 +1,306 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
+import { getDb } from '../db/client';
+import { transactions, categories } from '../db/schema';
+import { eq, and, gte, lte } from 'drizzle-orm';
 
-type ReportRange = 'Monthly' | 'Yearly' | 'Custom';
+type ReportRange = 'Monthly' | 'Yearly';
 
-const MONTHLY_SUMMARIES = [
-  { month: 'Jun 2025', income: 97000, expense: 32400, net: 64600 },
-  { month: 'May 2025', income: 85000, expense: 41200, net: 43800 },
-  { month: 'Apr 2025', income: 85000, expense: 38700, net: 46300 },
-  { month: 'Mar 2025', income: 85000, expense: 52100, net: 32900 },
-  { month: 'Feb 2025', income: 85000, expense: 29800, net: 55200 },
-  { month: 'Jan 2025', income: 85000, expense: 35600, net: 49400 },
-];
+type MonthSummary = {
+  label: string;
+  income: number;
+  expense: number;
+  net: number;
+};
 
-const TOP_CATEGORIES = [
-  { label: 'Shopping', amount: 8500, emoji: '🛍️' },
-  { label: 'Bills', amount: 5200, emoji: '📄' },
-  { label: 'Food', amount: 4200, emoji: '🍔' },
-  { label: 'Transport', amount: 3800, emoji: '🚗' },
-  { label: 'Entertainment', amount: 2100, emoji: '🎬' },
-];
-
-const maxAmount = Math.max(...TOP_CATEGORIES.map((c) => c.amount));
+type CatSummary = {
+  name: string;
+  emoji: string;
+  color: string;
+  amount: number;
+};
 
 function fmt(n: number): string {
-  if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
-  if (n >= 1000) return `₹${(n / 1000).toFixed(0)}K`;
-  return `₹${n}`;
+  const abs = Math.abs(n);
+  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 1000) return `₹${(abs / 1000).toFixed(0)}K`;
+  return `₹${Math.round(abs)}`;
 }
 
 export default function ReportsScreen() {
   const t = useTheme();
   const [range, setRange] = useState<ReportRange>('Monthly');
+  const [loading, setLoading] = useState(true);
 
+  const [allMonthlySummaries, setAllMonthlySummaries] = useState<MonthSummary[]>([]);
+  const [topCategories, setTopCategories] = useState<CatSummary[]>([]);
+  const [ytdIncome, setYtdIncome] = useState(0);
+  const [ytdExpense, setYtdExpense] = useState(0);
+
+  // ---------------------------------------------------------------------------
+  // Load
+  // ---------------------------------------------------------------------------
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const db = getDb();
+      const now = new Date();
+
+      // Fetch all transactions for the current calendar year
+      const yearStart = new Date(now.getFullYear(), 0, 1);
+      const yearEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+      const txRows = await db
+        .select({
+          type: transactions.type,
+          amount: transactions.amount,
+          date: transactions.date,
+          categoryId: transactions.categoryId,
+          catName: categories.name,
+          catEmoji: categories.emoji,
+          catColor: categories.color,
+        })
+        .from(transactions)
+        .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .where(and(gte(transactions.date, yearStart), lte(transactions.date, yearEnd)));
+
+      // Build one bucket per month (0 = Jan, up to current month)
+      const currentMonth = now.getMonth();
+      const incomeBuckets = new Array(currentMonth + 1).fill(0);
+      const expenseBuckets = new Array(currentMonth + 1).fill(0);
+      const catMap = new Map<string, CatSummary>();
+
+      for (const tx of txRows) {
+        if (tx.type === 'transfer') continue;
+        const txDate = tx.date instanceof Date ? tx.date : new Date(tx.date as any);
+        const m = txDate.getMonth();
+        if (m < 0 || m > currentMonth) continue;
+
+        if (tx.type === 'income') {
+          incomeBuckets[m] += tx.amount;
+        } else if (tx.type === 'expense') {
+          expenseBuckets[m] += tx.amount;
+
+          // Accumulate category totals for full year
+          const key = tx.categoryId ?? '__none__';
+          const prev = catMap.get(key);
+          if (prev) {
+            prev.amount += tx.amount;
+          } else {
+            catMap.set(key, {
+              name: tx.catName ?? 'Uncategorized',
+              emoji: tx.catEmoji ?? '✦',
+              color: tx.catColor ?? Colors.primary,
+              amount: tx.amount,
+            });
+          }
+        }
+      }
+
+      // Build month summary array
+      const summaries: MonthSummary[] = [];
+      for (let m = 0; m <= currentMonth; m++) {
+        const d = new Date(now.getFullYear(), m, 1);
+        const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+        summaries.push({
+          label,
+          income: incomeBuckets[m],
+          expense: expenseBuckets[m],
+          net: incomeBuckets[m] - expenseBuckets[m],
+        });
+      }
+
+      const ytdIn = summaries.reduce((s, r) => s + r.income, 0);
+      const ytdEx = summaries.reduce((s, r) => s + r.expense, 0);
+
+      const topCats = Array.from(catMap.values())
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 5);
+
+      setAllMonthlySummaries(summaries);
+      setTopCategories(topCats);
+      setYtdIncome(ytdIn);
+      setYtdExpense(ytdEx);
+    } catch (_e) {
+      // silently fail — screen shows empty state
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+
+  // Slice summaries based on selected range
+  const displaySummaries =
+    range === 'Monthly'
+      ? allMonthlySummaries.slice(-6)
+      : allMonthlySummaries;
+
+  const maxCat = topCategories.length > 0 ? topCategories[0].amount : 1;
+  const ytdSaved = ytdIncome - ytdExpense;
+  const currentYear = new Date().getFullYear();
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
   return (
-    <ScrollView style={[{ flex: 1, backgroundColor: t.bg }]} contentContainerStyle={styles.scroll}>
+    <ScrollView
+      style={[{ flex: 1, backgroundColor: t.bg }]}
+      contentContainerStyle={styles.scroll}
+      showsVerticalScrollIndicator={false}
+    >
       {/* Range Selector */}
       <View style={[styles.rangeRow, { backgroundColor: t.surface }]}>
-        {(['Monthly', 'Yearly', 'Custom'] as ReportRange[]).map((r) => (
+        {(['Monthly', 'Yearly'] as ReportRange[]).map((r) => (
           <TouchableOpacity
             key={r}
             style={[styles.rangeBtn, range === r && { backgroundColor: Colors.primary }]}
             onPress={() => setRange(r)}
           >
-            <Text style={[styles.rangeLabel, { color: range === r ? '#fff' : t.textSecondary }]}>{r}</Text>
+            <Text style={[styles.rangeLabel, { color: range === r ? '#fff' : t.textSecondary }]}>
+              {r === 'Monthly' ? 'Last 6 Months' : 'This Year'}
+            </Text>
           </TouchableOpacity>
         ))}
       </View>
 
-      {/* Export Buttons */}
-      <View style={styles.exportRow}>
-        <TouchableOpacity style={[styles.exportBtn, { backgroundColor: t.card, borderColor: t.border, flex: 1 }]}>
-          <Text style={{ fontSize: 18, marginRight: 8 }}>📄</Text>
-          <Text style={[styles.exportLabel, { color: t.text }]}>Export PDF</Text>
-        </TouchableOpacity>
-        <View style={{ width: 12 }} />
-        <TouchableOpacity style={[styles.exportBtn, { backgroundColor: t.card, borderColor: t.border, flex: 1 }]}>
-          <Text style={{ fontSize: 18, marginRight: 8 }}>📊</Text>
-          <Text style={[styles.exportLabel, { color: t.text }]}>Export CSV</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* YTD Summary */}
-      <View style={[styles.ytdCard, { backgroundColor: Colors.primary }]}>
-        <Text style={styles.ytdTitle}>2025 Year-to-Date</Text>
-        <View style={styles.ytdRow}>
-          <View style={styles.ytdItem}>
-            <Text style={styles.ytdLabel}>Income</Text>
-            <Text style={styles.ytdValue}>₹5.12L</Text>
-          </View>
-          <View style={styles.ytdDivider} />
-          <View style={styles.ytdItem}>
-            <Text style={styles.ytdLabel}>Expenses</Text>
-            <Text style={styles.ytdValue}>₹2.29L</Text>
-          </View>
-          <View style={styles.ytdDivider} />
-          <View style={styles.ytdItem}>
-            <Text style={styles.ytdLabel}>Saved</Text>
-            <Text style={[styles.ytdValue, { fontWeight: '800' }]}>₹2.83L</Text>
-          </View>
+      {loading ? (
+        <View style={{ alignItems: 'center', paddingVertical: 60 }}>
+          <ActivityIndicator color={Colors.primary} />
         </View>
-      </View>
-
-      {/* Monthly Summary Table */}
-      <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Monthly Breakdown</Text>
-      <View style={[styles.tableCard, { backgroundColor: t.card, borderColor: t.border }]}>
-        <View style={[styles.tableHeader, { borderBottomColor: t.border }]}>
-          <Text style={[styles.thCell, { color: t.textMuted, flex: 1.3 }]}>Month</Text>
-          <Text style={[styles.thCell, { color: t.textMuted }]}>Income</Text>
-          <Text style={[styles.thCell, { color: t.textMuted }]}>Expense</Text>
-          <Text style={[styles.thCell, { color: t.textMuted, textAlign: 'right' }]}>Net</Text>
-        </View>
-        {MONTHLY_SUMMARIES.map((row, i) => (
-          <View
-            key={row.month}
-            style={[
-              styles.tableRow,
-              i < MONTHLY_SUMMARIES.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
-            ]}
-          >
-            <Text style={[styles.tdCell, { color: t.textSecondary, flex: 1.3 }]}>{row.month}</Text>
-            <Text style={[styles.tdCell, { color: Colors.income }]}>{fmt(row.income)}</Text>
-            <Text style={[styles.tdCell, { color: Colors.expense }]}>{fmt(row.expense)}</Text>
-            <Text style={[styles.tdCell, { color: Colors.primary, textAlign: 'right', fontWeight: '600' }]}>
-              {fmt(row.net)}
-            </Text>
-          </View>
-        ))}
-      </View>
-
-      {/* Top Categories */}
-      <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Top Spend Categories (Jun)</Text>
-      <View style={[styles.catCard, { backgroundColor: t.card, borderColor: t.border }]}>
-        {TOP_CATEGORIES.map((cat, i) => {
-          const barPct = (cat.amount / maxAmount) * 100;
-          return (
-            <View
-              key={cat.label}
-              style={[
-                styles.catRow,
-                i < TOP_CATEGORIES.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
-              ]}
-            >
-              <Text style={{ fontSize: 18, marginRight: 12 }}>{cat.emoji}</Text>
-              <View style={{ flex: 1 }}>
-                <View style={styles.catLabelRow}>
-                  <Text style={[styles.catLabel, { color: t.text }]}>{cat.label}</Text>
-                  <Text style={[styles.catAmount, { color: t.textSecondary }]}>{fmt(cat.amount)}</Text>
-                </View>
-                <View style={[styles.barBg, { backgroundColor: t.surface }]}>
-                  <View style={[styles.barFill, { width: `${barPct}%`, backgroundColor: Colors.primary }]} />
-                </View>
+      ) : (
+        <>
+          {/* YTD Summary */}
+          <View style={[styles.ytdCard, { backgroundColor: Colors.primary }]}>
+            <Text style={styles.ytdTitle}>{currentYear} Year-to-Date</Text>
+            <View style={styles.ytdRow}>
+              <View style={styles.ytdItem}>
+                <Text style={styles.ytdLabel}>Income</Text>
+                <Text style={styles.ytdValue}>{fmt(ytdIncome)}</Text>
+              </View>
+              <View style={styles.ytdDivider} />
+              <View style={styles.ytdItem}>
+                <Text style={styles.ytdLabel}>Expenses</Text>
+                <Text style={styles.ytdValue}>{fmt(ytdExpense)}</Text>
+              </View>
+              <View style={styles.ytdDivider} />
+              <View style={styles.ytdItem}>
+                <Text style={styles.ytdLabel}>Saved</Text>
+                <Text style={[styles.ytdValue, { fontWeight: '800' }]}>
+                  {ytdSaved >= 0 ? fmt(ytdSaved) : `-${fmt(Math.abs(ytdSaved))}`}
+                </Text>
               </View>
             </View>
-          );
-        })}
-      </View>
+          </View>
+
+          {/* Monthly Summary Table */}
+          <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>
+            {range === 'Monthly' ? 'Last 6 Months' : `${currentYear} Monthly Breakdown`}
+          </Text>
+
+          {displaySummaries.length === 0 ? (
+            <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Text style={{ fontSize: 32, marginBottom: 10 }}>📊</Text>
+              <Text style={[styles.emptyText, { color: t.textMuted }]}>
+                No transaction data yet.{'\n'}Add some transactions to see your report.
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.tableCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              <View style={[styles.tableHeader, { borderBottomColor: t.border }]}>
+                <Text style={[styles.thCell, { color: t.textMuted, flex: 1.4 }]}>Month</Text>
+                <Text style={[styles.thCell, { color: t.textMuted }]}>Income</Text>
+                <Text style={[styles.thCell, { color: t.textMuted }]}>Expense</Text>
+                <Text style={[styles.thCell, { color: t.textMuted, textAlign: 'right' }]}>Net</Text>
+              </View>
+              {displaySummaries.map((row, i) => (
+                <View
+                  key={row.label}
+                  style={[
+                    styles.tableRow,
+                    i < displaySummaries.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
+                  ]}
+                >
+                  <Text style={[styles.tdCell, { color: t.textSecondary, flex: 1.4 }]}>{row.label}</Text>
+                  <Text style={[styles.tdCell, { color: Colors.income }]}>
+                    {row.income > 0 ? fmt(row.income) : '—'}
+                  </Text>
+                  <Text style={[styles.tdCell, { color: Colors.expense }]}>
+                    {row.expense > 0 ? fmt(row.expense) : '—'}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.tdCell,
+                      {
+                        color: row.net >= 0 ? Colors.income : Colors.expense,
+                        textAlign: 'right',
+                        fontWeight: '600',
+                      },
+                    ]}
+                  >
+                    {row.income === 0 && row.expense === 0
+                      ? '—'
+                      : row.net >= 0
+                      ? fmt(row.net)
+                      : `-${fmt(Math.abs(row.net))}`}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {/* Top Spend Categories */}
+          <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>
+            Top Expense Categories ({currentYear})
+          </Text>
+
+          {topCategories.length === 0 ? (
+            <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Text style={[styles.emptyText, { color: t.textMuted }]}>No expense data yet.</Text>
+            </View>
+          ) : (
+            <View style={[styles.catCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              {topCategories.map((cat, i) => {
+                const barPct = maxCat > 0 ? (cat.amount / maxCat) * 100 : 0;
+                return (
+                  <View
+                    key={cat.name + i}
+                    style={[
+                      styles.catRow,
+                      i < topCategories.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 20, marginRight: 12 }}>{cat.emoji}</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.catLabelRow}>
+                        <Text style={[styles.catLabel, { color: t.text }]}>{cat.name}</Text>
+                        <Text style={[styles.catAmount, { color: t.textSecondary }]}>{fmt(cat.amount)}</Text>
+                      </View>
+                      <View style={[styles.barBg, { backgroundColor: t.surface }]}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            { width: `${barPct}%`, backgroundColor: cat.color || Colors.primary },
+                          ]}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </>
+      )}
 
       <View style={{ height: 32 }} />
     </ScrollView>
@@ -144,12 +309,9 @@ export default function ReportsScreen() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 20 },
-  rangeRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 16 },
+  rangeRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 20 },
   rangeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },
   rangeLabel: { fontSize: 13, fontWeight: '600' },
-  exportRow: { flexDirection: 'row', marginBottom: 20 },
-  exportBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, paddingVertical: 13 },
-  exportLabel: { fontSize: 14, fontWeight: '500' },
   ytdCard: { borderRadius: 20, padding: 20, marginBottom: 24 },
   ytdTitle: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginBottom: 12 },
   ytdRow: { flexDirection: 'row', alignItems: 'center' },
@@ -157,9 +319,28 @@ const styles = StyleSheet.create({
   ytdLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 11, marginBottom: 4 },
   ytdValue: { color: '#fff', fontSize: 18, fontWeight: '700' },
   ytdDivider: { width: 1, height: 40, backgroundColor: 'rgba(255,255,255,0.2)' },
-  sectionTitle: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 10,
+  },
+  emptyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 32,
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
   tableCard: { borderRadius: 16, borderWidth: 1, overflow: 'hidden', marginBottom: 24 },
-  tableHeader: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1 },
+  tableHeader: {
+    flexDirection: 'row',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
   thCell: { flex: 1, fontSize: 11, fontWeight: '600' },
   tableRow: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 12 },
   tdCell: { flex: 1, fontSize: 13 },

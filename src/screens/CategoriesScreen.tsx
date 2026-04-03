@@ -15,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { categories } from '../db/schema';
+import { categories, transactions } from '../db/schema';
 import type { Category } from '../db/schema';
 import { eq, and, asc } from 'drizzle-orm';
 
@@ -57,15 +57,21 @@ export default function CategoriesScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
+  const [loadError, setLoadError] = useState(false);
 
   const loadCategories = useCallback(async () => {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(categories)
-      .where(eq(categories.type, activeTab))
-      .orderBy(asc(categories.sortOrder));
-    setCatList(rows);
+    setLoadError(false);
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(categories)
+        .where(eq(categories.type, activeTab))
+        .orderBy(asc(categories.sortOrder));
+      setCatList(rows);
+    } catch (_e) {
+      setLoadError(true);
+    }
   }, [activeTab]);
 
   useEffect(() => {
@@ -115,14 +121,28 @@ export default function CategoriesScreen() {
     loadCategories();
   };
 
-  const confirmDelete = (cat: Category) => {
-    Alert.alert('Delete Category', `Delete "${cat.name}"?`, [
+  const confirmDelete = async (cat: Category) => {
+    const db = getDb();
+    const used = await db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(eq(transactions.categoryId, cat.id))
+      .limit(1);
+
+    const hasTransactions = used.length > 0;
+    const title = 'Delete Category';
+    const message = hasTransactions
+      ? `"${cat.name}" is used by existing transactions. Deleting it will leave those transactions uncategorized. Continue?`
+      : cat.isDefault
+      ? `"${cat.name}" is a default category. Deleting it will leave any linked transactions uncategorized. Continue?`
+      : `Delete "${cat.name}"?`;
+
+    Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          const db = getDb();
           await db.delete(categories).where(eq(categories.id, cat.id));
           loadCategories();
         },
@@ -175,6 +195,17 @@ export default function CategoriesScreen() {
           <Text style={{ fontSize: 18, color: t.text }}>+</Text>
         </TouchableOpacity>
       </View>
+
+      {loadError && (
+        <TouchableOpacity
+          style={[styles.errorBanner, { backgroundColor: Colors.expenseDim, borderColor: Colors.expense }]}
+          onPress={loadCategories}
+        >
+          <Text style={{ color: Colors.expense, fontSize: 13, fontWeight: '600' }}>
+            Failed to load categories — tap to retry
+          </Text>
+        </TouchableOpacity>
+      )}
 
       {/* Tab Switcher */}
       <View style={[styles.tabBar, { backgroundColor: t.card, borderColor: t.border }]}>
@@ -374,6 +405,7 @@ export default function CategoriesScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',

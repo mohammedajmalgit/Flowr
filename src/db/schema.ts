@@ -160,6 +160,18 @@ export const custodyEntries = sqliteTable('custody_entries', {
 });
 
 // ---------------------------------------------------------------------------
+// budgets
+// ---------------------------------------------------------------------------
+export const budgets = sqliteTable('budgets', {
+  id: text('id').primaryKey(),
+  categoryId: text('category_id').notNull().references(() => categories.id),
+  period: text('period', { enum: ['monthly', 'weekly'] }).notNull().default('monthly'),
+  amount: real('amount').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+});
+
+// ---------------------------------------------------------------------------
 // TypeScript inferred types
 // ---------------------------------------------------------------------------
 export type Account = typeof accounts.$inferSelect;
@@ -188,3 +200,6 @@ export type NewPayment = typeof payments.$inferInsert;
 
 export type CustodyEntry = typeof custodyEntries.$inferSelect;
 export type NewCustodyEntry = typeof custodyEntries.$inferInsert;
+
+export type Budget = typeof budgets.$inferSelect;
+export type NewBudget = typeof budgets.$inferInsert;

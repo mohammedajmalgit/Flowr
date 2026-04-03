@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabParamList } from './types';
 import { Colors } from '../theme';
@@ -42,6 +43,13 @@ export function TabNavigator() {
   const scheme = useColorScheme() ?? 'light';
   const isDark = scheme === 'dark';
   const t = isDark ? Colors.dark : Colors.light;
+  const insets = useSafeAreaInsets();
+
+  // On Android, bottom inset accounts for system nav bar (gesture bar or button bar).
+  // On iOS, safe area bottom is already the home indicator height.
+  const bottomInset = insets.bottom;
+  const tabBarHeight = Platform.OS === 'ios' ? 50 + bottomInset : 56 + bottomInset;
+  const tabBarPaddingBottom = Platform.OS === 'ios' ? bottomInset : bottomInset + 6;
 
   return (
     <Tab.Navigator
@@ -51,8 +59,8 @@ export function TabNavigator() {
           backgroundColor: t.tabBar,
           borderTopColor: t.tabBorder,
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 84 : 64,
-          paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+          height: tabBarHeight,
+          paddingBottom: tabBarPaddingBottom,
           paddingTop: 8,
           elevation: 0,
           shadowOpacity: 0,

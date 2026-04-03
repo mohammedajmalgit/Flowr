@@ -109,23 +109,29 @@ export default function AccountsScreen() {
   const [form, setForm] = useState<FormState>(emptyForm());
   const [custodySums, setCustodySums] = useState<Record<string, number>>({});
   const [expandedCcId, setExpandedCcId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   const loadAccounts = useCallback(async () => {
-    const db = getDb();
-    const rows = await db
-      .select()
-      .from(accounts)
-      .where(eq(accounts.isArchived, false))
-      .orderBy(asc(accounts.createdAt));
-    setAccountList(rows);
+    setLoadError(false);
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(accounts)
+        .where(eq(accounts.isArchived, false))
+        .orderBy(asc(accounts.createdAt));
+      setAccountList(rows);
 
-    // Compute per-account custody sums (positive = holding for others)
-    const entries = await db.select().from(custodyEntries);
-    const sums: Record<string, number> = {};
-    for (const e of entries) {
-      sums[e.accountId] = (sums[e.accountId] ?? 0) + e.amount;
+      // Compute per-account custody sums (positive = holding for others)
+      const entries = await db.select().from(custodyEntries);
+      const sums: Record<string, number> = {};
+      for (const e of entries) {
+        sums[e.accountId] = (sums[e.accountId] ?? 0) + e.amount;
+      }
+      setCustodySums(sums);
+    } catch (_e) {
+      setLoadError(true);
     }
-    setCustodySums(sums);
   }, []);
 
   useEffect(() => {
@@ -256,6 +262,17 @@ export default function AccountsScreen() {
           <Text style={{ fontSize: 18, color: t.text }}>+</Text>
         </TouchableOpacity>
       </View>
+
+      {loadError && (
+        <TouchableOpacity
+          style={[styles.errorBanner, { backgroundColor: Colors.expenseDim, borderColor: Colors.expense }]}
+          onPress={loadAccounts}
+        >
+          <Text style={{ color: Colors.expense, fontSize: 13, fontWeight: '600' }}>
+            Failed to load accounts — tap to retry
+          </Text>
+        </TouchableOpacity>
+      )}
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* Net Worth Banner */}
@@ -682,6 +699,7 @@ export default function AccountsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',

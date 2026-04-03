@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bold "F" letter centered in the safe zone (within 72x72 safe area = 18dp inset each side) -->
+    <!-- Path: vertical stem + top bar + middle bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="
+            M 38,28
+            L 70,28
+            L 70,38
+            L 48,38
+            L 48,52
+            L 66,52
+            L 66,62
+            L 48,62
+            L 48,80
+            L 38,80
+            Z" />
+</vector>

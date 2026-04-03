@@ -6,13 +6,18 @@ import {
   TouchableOpacity,
   StyleSheet,
   StatusBar,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { accounts, transactions, categories } from '../db/schema';
+import { accounts, transactions, categories, budgets } from '../db/schema';
 import { eq, and, gte, lte, desc } from 'drizzle-orm';
+import type { RootStackParamList } from '../navigation/types';
+
+type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 const PERIODS = ['Week', 'Month', 'Year'] as const;
 type Period = (typeof PERIODS)[number];
@@ -58,6 +63,19 @@ function fmtDate(date: Date): string {
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
+// Builds 7 daily buckets ending today for the spending trend chart
+function buildDailyBuckets(): { label: string; date: Date }[] {
+  const buckets: { label: string; date: Date }[] = [];
+  const DAY_LABELS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    d.setHours(0, 0, 0, 0);
+    buckets.push({ label: i === 0 ? 'Today' : DAY_LABELS[d.getDay()], date: d });
+  }
+  return buckets;
+}
+
 type RecentTx = {
   id: string;
   type: string;
@@ -68,10 +86,24 @@ type RecentTx = {
   accName: string | null;
 };
 
-type CatItem = { label: string; color: string; amount: number; pct: number };
+type CatItem = { label: string; color: string; emoji: string; amount: number; pct: number };
+
+type BudgetAlert = {
+  id: string;
+  catName: string;
+  catEmoji: string;
+  catColor: string;
+  limit: number;
+  spent: number;
+  pct: number;
+  period: string;
+};
+
+type DailyBar = { label: string; amount: number; height: number };
 
 export default function DashboardScreen() {
   const t = useTheme();
+  const navigation = useNavigation<Nav>();
   const [period, setPeriod] = useState<Period>('Month');
   const [showHidden, setShowHidden] = useState(false);
   const [hiddenCount, setHiddenCount] = useState(0);
@@ -82,12 +114,19 @@ export default function DashboardScreen() {
   const [expense, setExpense] = useState(0);
   const [recentTx, setRecentTx] = useState<RecentTx[]>([]);
   const [catBreakdown, setCatBreakdown] = useState<CatItem[]>([]);
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlert[]>([]);
+  const [dailyBars, setDailyBars] = useState<DailyBar[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
+    try {
     const db = getDb();
     const { start, end } = getPeriodRange(period);
 
-    // Net worth from accounts
+    // --- Net worth ---
     const accs = await db
       .select({ balance: accounts.balance, isExcluded: accounts.isExcluded })
       .from(accounts)
@@ -101,7 +140,7 @@ export default function DashboardScreen() {
     setLiabilities(totalLiab);
     setNetWorth(totalAssets - totalLiab);
 
-    // Period income & expense
+    // --- Period transactions ---
     const periodTx = await db
       .select({ type: transactions.type, amount: transactions.amount, categoryId: transactions.categoryId })
       .from(transactions)
@@ -110,7 +149,9 @@ export default function DashboardScreen() {
     setIncome(periodTx.filter((tx) => tx.type === 'income').reduce((s, tx) => s + tx.amount, 0));
     setExpense(periodTx.filter((tx) => tx.type === 'expense').reduce((s, tx) => s + tx.amount, 0));
 
-    // Category breakdown
+    // --- Category breakdown (top 5) ---
+    const allCats = await db.select().from(categories);
+    const catLookup = new Map(allCats.map((c) => [c.id, c]));
     const expenseTx = periodTx.filter((tx) => tx.type === 'expense');
     if (expenseTx.length > 0) {
       const catMap = new Map<string, number>();
@@ -118,28 +159,100 @@ export default function DashboardScreen() {
         const key = tx.categoryId ?? '__other__';
         catMap.set(key, (catMap.get(key) ?? 0) + tx.amount);
       }
-      const allCats = await db.select().from(categories);
-      const catLookup = new Map(allCats.map((c) => [c.id, c]));
       const sorted = Array.from(catMap.entries())
         .map(([id, amount]) => ({
           label: catLookup.get(id)?.name ?? 'Other',
           color: catLookup.get(id)?.color ?? '#8A8AA0',
+          emoji: catLookup.get(id)?.emoji ?? '✦',
           amount,
         }))
         .sort((a, b) => b.amount - a.amount)
         .slice(0, 5);
       const totalExp = sorted.reduce((s, c) => s + c.amount, 0);
-      setCatBreakdown(
-        sorted.map((c) => ({
-          ...c,
-          pct: totalExp > 0 ? Math.round((c.amount / totalExp) * 100) : 0,
-        })),
-      );
+      setCatBreakdown(sorted.map((c) => ({
+        ...c,
+        pct: totalExp > 0 ? Math.round((c.amount / totalExp) * 100) : 0,
+      })));
     } else {
       setCatBreakdown([]);
     }
 
-    // Recent transactions (with joins)
+    // --- 7-day spending trend ---
+    const buckets = buildDailyBuckets();
+    const weekStart = new Date(buckets[0].date);
+    const weekEnd = new Date();
+    const weekTx = await db
+      .select({ amount: transactions.amount, date: transactions.date })
+      .from(transactions)
+      .where(and(
+        eq(transactions.type, 'expense'),
+        gte(transactions.date, weekStart),
+        lte(transactions.date, weekEnd),
+      ));
+
+    const dailyAmounts = buckets.map((b) => {
+      const dayEnd = new Date(b.date);
+      dayEnd.setHours(23, 59, 59, 999);
+      const amt = weekTx
+        .filter((tx) => {
+          const d = tx.date instanceof Date ? tx.date : new Date(tx.date);
+          return d >= b.date && d <= dayEnd;
+        })
+        .reduce((s, tx) => s + tx.amount, 0);
+      return { label: b.label, amount: amt };
+    });
+    const maxAmt = Math.max(...dailyAmounts.map((d) => d.amount), 1);
+    setDailyBars(dailyAmounts.map((d) => ({
+      ...d,
+      height: Math.max(4, Math.round((d.amount / maxAmt) * 80)),
+    })));
+
+    // --- Budget alerts ---
+    const allBudgets = await db.select().from(budgets);
+    if (allBudgets.length > 0) {
+      const now = new Date();
+      const alerts: BudgetAlert[] = [];
+      for (const b of allBudgets) {
+        const bStart = b.period === 'weekly'
+          ? (() => { const d = new Date(now); d.setDate(d.getDate() - d.getDay()); d.setHours(0,0,0,0); return d; })()
+          : new Date(now.getFullYear(), now.getMonth(), 1);
+        const bEnd = b.period === 'weekly'
+          ? (() => { const d = new Date(now); d.setDate(d.getDate() - d.getDay() + 6); d.setHours(23,59,59,999); return d; })()
+          : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
+        const bTx = await db
+          .select({ amount: transactions.amount })
+          .from(transactions)
+          .where(and(
+            eq(transactions.categoryId, b.categoryId),
+            eq(transactions.type, 'expense'),
+            gte(transactions.date, bStart),
+            lte(transactions.date, bEnd),
+          ));
+        const spent = bTx.reduce((s, tx) => s + tx.amount, 0);
+        const pct = b.amount > 0 ? (spent / b.amount) * 100 : 0;
+
+        // Only surface budgets at ≥ 70% or over
+        if (pct >= 70) {
+          const cat = catLookup.get(b.categoryId);
+          alerts.push({
+            id: b.id,
+            catName: cat?.name ?? 'Unknown',
+            catEmoji: cat?.emoji ?? '✦',
+            catColor: cat?.color ?? Colors.primary,
+            limit: b.amount,
+            spent,
+            pct,
+            period: b.period,
+          });
+        }
+      }
+      setBudgetAlerts(alerts.sort((a, b) => b.pct - a.pct));
+    } else {
+      setBudgetAlerts([]);
+    }
+
+    // --- Recent transactions ---
     const recent = await db
       .select({
         id: transactions.id,
@@ -156,9 +269,16 @@ export default function DashboardScreen() {
       .orderBy(desc(transactions.date))
       .limit(5);
     setRecentTx(recent as RecentTx[]);
+    } catch (_e) {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+    }
   }, [period, showHidden]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+
+  const savingsRate = income > 0 ? Math.round(((income - expense) / income) * 100) : null;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -171,156 +291,243 @@ export default function DashboardScreen() {
         </View>
         <TouchableOpacity
           style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          onPress={() => navigation.navigate('Budget')}
         >
-          <Text style={{ fontSize: 18 }}>🔔</Text>
+          <Text style={{ fontSize: 18 }}>🎯</Text>
         </TouchableOpacity>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {/* Net Worth Card */}
-        <View style={[styles.netWorthCard, { backgroundColor: Colors.primary }]}>
-          <Text style={styles.netWorthLabel}>Net Worth</Text>
-          <Text style={styles.netWorthAmount}>{fmt(netWorth)}</Text>
-          {hiddenCount > 0 && (
-            <TouchableOpacity onPress={() => setShowHidden((v) => !v)} style={styles.hiddenToggle}>
-              <Text style={styles.hiddenToggleText}>
-                {showHidden ? `Showing all accounts  ▴` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden  ▾`}
-              </Text>
-            </TouchableOpacity>
-          )}
-          <View style={styles.netWorthRow}>
-            <View style={styles.netWorthItem}>
-              <Text style={styles.netWorthItemLabel}>↑ Assets</Text>
-              <Text style={styles.netWorthItemValue}>{fmt(assets)}</Text>
-            </View>
-            <View style={styles.netWorthDivider} />
-            <View style={styles.netWorthItem}>
-              <Text style={styles.netWorthItemLabel}>↓ Liabilities</Text>
-              <Text style={styles.netWorthItemValue}>{fmt(liabilities)}</Text>
-            </View>
-          </View>
+      {loadError && (
+        <TouchableOpacity
+          style={[styles.errorBanner, { backgroundColor: Colors.expenseDim, borderColor: Colors.expense }]}
+          onPress={loadData}
+        >
+          <Text style={{ color: Colors.expense, fontSize: 13, fontWeight: '600' }}>
+            Failed to load data — tap to retry
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      {loading ? (
+        <View style={styles.loadingBox}>
+          <ActivityIndicator color={Colors.primary} />
         </View>
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
 
-        {/* Period Selector */}
-        <View style={[styles.periodRow, { backgroundColor: t.surface }]}>
-          {PERIODS.map((p) => (
-            <TouchableOpacity
-              key={p}
-              style={[styles.periodBtn, period === p && { backgroundColor: Colors.primary }]}
-              onPress={() => setPeriod(p)}
-            >
-              <Text
-                style={[
-                  styles.periodLabel,
-                  { color: period === p ? '#fff' : t.textSecondary },
-                ]}
-              >
-                {p}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Income / Expense */}
-        <View style={styles.incExpRow}>
-          <View style={[styles.incExpCard, { backgroundColor: Colors.incomeDim, flex: 1 }]}>
-            <Text style={[styles.incExpLabel, { color: Colors.income }]}>Income</Text>
-            <Text style={[styles.incExpValue, { color: Colors.income }]}>{fmt(income)}</Text>
-          </View>
-          <View style={{ width: 12 }} />
-          <View style={[styles.incExpCard, { backgroundColor: Colors.expenseDim, flex: 1 }]}>
-            <Text style={[styles.incExpLabel, { color: Colors.expense }]}>Expenses</Text>
-            <Text style={[styles.incExpValue, { color: Colors.expense }]}>{fmt(expense)}</Text>
-          </View>
-        </View>
-
-        {/* Category Breakdown */}
-        {catBreakdown.length > 0 && (
-          <>
-            <Text style={[styles.sectionTitle, { color: t.text }]}>By Category</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.catScroll}
-            >
-              {catBreakdown.map((cat) => (
-                <View
-                  key={cat.label}
-                  style={[
-                    styles.catCard,
-                    { backgroundColor: t.card, borderColor: t.border },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.catBar,
-                      {
-                        backgroundColor: cat.color,
-                        height: `${Math.max(cat.pct * 2, 8)}%` as any,
-                      },
-                    ]}
-                  />
-                  <Text style={[styles.catPct, { color: cat.color }]}>{cat.pct}%</Text>
-                  <Text style={[styles.catLabel, { color: t.textSecondary }]}>{cat.label}</Text>
-                  <Text style={[styles.catAmount, { color: t.text }]}>{fmt(cat.amount)}</Text>
-                </View>
-              ))}
-            </ScrollView>
-          </>
-        )}
-
-        {/* Recent Transactions */}
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: t.text }]}>Recent</Text>
-        </View>
-
-        {recentTx.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={{ fontSize: 32, marginBottom: 8 }}>💸</Text>
-            <Text style={[styles.emptyText, { color: t.textMuted }]}>
-              No transactions yet.{'\n'}Add one to get started.
-            </Text>
-          </View>
-        ) : (
-          <View style={[styles.txList, { backgroundColor: t.card, borderColor: t.border }]}>
-            {recentTx.map((tx, i) => (
-              <View
-                key={tx.id}
-                style={[
-                  styles.txRow,
-                  i < recentTx.length - 1 && {
-                    borderBottomWidth: 1,
-                    borderBottomColor: t.border,
-                  },
-                ]}
-              >
-                <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
-                  <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? '💰'}</Text>
-                </View>
-                <View style={styles.txInfo}>
-                  <Text style={[styles.txLabel, { color: t.text }]}>
-                    {tx.catName ?? (tx.type === 'transfer' ? 'Transfer' : 'Uncategorized')}
-                  </Text>
-                  <Text style={[styles.txCategory, { color: t.textMuted }]}>
-                    {tx.accName ?? '—'} · {fmtDate(tx.date)}
-                  </Text>
-                </View>
-                <Text
-                  style={[
-                    styles.txAmount,
-                    { color: tx.type === 'income' ? Colors.income : Colors.expense },
-                  ]}
-                >
-                  {tx.type === 'income' ? '+' : '−'}
-                  {fmt(tx.amount)}
+          {/* Net Worth Card */}
+          <View style={[styles.netWorthCard, { backgroundColor: Colors.primary }]}>
+            <Text style={styles.netWorthLabel}>Net Worth</Text>
+            <Text style={styles.netWorthAmount}>{fmt(netWorth)}</Text>
+            {hiddenCount > 0 && (
+              <TouchableOpacity onPress={() => setShowHidden((v) => !v)} style={styles.hiddenToggle}>
+                <Text style={styles.hiddenToggleText}>
+                  {showHidden ? `Showing all accounts  ▴` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden  ▾`}
                 </Text>
+              </TouchableOpacity>
+            )}
+            <View style={styles.netWorthRow}>
+              <View style={styles.netWorthItem}>
+                <Text style={styles.netWorthItemLabel}>↑ Assets</Text>
+                <Text style={styles.netWorthItemValue}>{fmt(assets)}</Text>
               </View>
+              <View style={styles.netWorthDivider} />
+              <View style={styles.netWorthItem}>
+                <Text style={styles.netWorthItemLabel}>↓ Liabilities</Text>
+                <Text style={styles.netWorthItemValue}>{fmt(liabilities)}</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Period Selector */}
+          <View style={[styles.periodRow, { backgroundColor: t.surface }]}>
+            {PERIODS.map((p) => (
+              <TouchableOpacity
+                key={p}
+                style={[styles.periodBtn, period === p && { backgroundColor: Colors.primary }]}
+                onPress={() => setPeriod(p)}
+              >
+                <Text style={[styles.periodLabel, { color: period === p ? '#fff' : t.textSecondary }]}>
+                  {p}
+                </Text>
+              </TouchableOpacity>
             ))}
           </View>
-        )}
 
-        <View style={{ height: 24 }} />
-      </ScrollView>
+          {/* Income / Expense */}
+          <View style={styles.incExpRow}>
+            <View style={[styles.incExpCard, { backgroundColor: Colors.incomeDim, flex: 1 }]}>
+              <Text style={[styles.incExpLabel, { color: Colors.income }]}>Income</Text>
+              <Text style={[styles.incExpValue, { color: Colors.income }]}>{fmt(income)}</Text>
+            </View>
+            <View style={{ width: 12 }} />
+            <View style={[styles.incExpCard, { backgroundColor: Colors.expenseDim, flex: 1 }]}>
+              <Text style={[styles.incExpLabel, { color: Colors.expense }]}>Expenses</Text>
+              <Text style={[styles.incExpValue, { color: Colors.expense }]}>{fmt(expense)}</Text>
+            </View>
+          </View>
+
+          {/* Savings rate strip */}
+          {savingsRate !== null && income > 0 && (
+            <View style={[styles.savingsStrip, { backgroundColor: t.surface }]}>
+              <Text style={[styles.savingsLabel, { color: t.textSecondary }]}>Savings rate</Text>
+              <View style={[styles.savingsBarBg, { backgroundColor: t.border }]}>
+                <View style={[
+                  styles.savingsBarFill,
+                  {
+                    width: `${Math.max(0, Math.min(100, savingsRate))}%`,
+                    backgroundColor: savingsRate < 0 ? Colors.expense : savingsRate < 20 ? Colors.warning : Colors.income,
+                  },
+                ]} />
+              </View>
+              <Text style={[styles.savingsPct, {
+                color: savingsRate < 0 ? Colors.expense : savingsRate < 20 ? Colors.warning : Colors.income,
+              }]}>
+                {savingsRate}%
+              </Text>
+            </View>
+          )}
+
+          {/* 7-Day Spending Trend */}
+          <Text style={[styles.sectionTitle, { color: t.text }]}>7-Day Spending</Text>
+          <View style={[styles.chartCard, { backgroundColor: t.card, borderColor: t.border }]}>
+            <View style={styles.barsRow}>
+              {dailyBars.map((bar, i) => {
+                const isToday = bar.label === 'Today';
+                return (
+                  <View key={i} style={styles.barCol}>
+                    <Text style={[styles.barAmount, { color: bar.amount > 0 ? t.textSecondary : 'transparent' }]}>
+                      {bar.amount > 0 ? fmt(bar.amount) : '·'}
+                    </Text>
+                    <View style={styles.barWrapper}>
+                      <View style={[
+                        styles.bar,
+                        {
+                          height: bar.height,
+                          backgroundColor: isToday ? Colors.primary : Colors.expense + '88',
+                        },
+                      ]} />
+                    </View>
+                    <Text style={[styles.barLabel, { color: isToday ? Colors.primary : t.textMuted, fontWeight: isToday ? '700' : '400' }]}>
+                      {bar.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Budget Alerts */}
+          {budgetAlerts.length > 0 && (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: t.text }]}>Budget Alerts</Text>
+                <TouchableOpacity onPress={() => navigation.navigate('Budget')}>
+                  <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '600' }}>See all</Text>
+                </TouchableOpacity>
+              </View>
+              {budgetAlerts.slice(0, 3).map((b) => {
+                const over = b.pct > 100;
+                const barColor = over ? Colors.expense : Colors.warning;
+                const pctCapped = Math.min(100, b.pct);
+                return (
+                  <TouchableOpacity
+                    key={b.id}
+                    style={[styles.budgetAlertCard, { backgroundColor: t.card, borderColor: over ? Colors.expense + '44' : Colors.warning + '44' }]}
+                    onPress={() => navigation.navigate('Budget')}
+                  >
+                    <View style={styles.budgetAlertRow}>
+                      <Text style={{ fontSize: 18, marginRight: 10 }}>{b.catEmoji}</Text>
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.budgetAlertTitleRow}>
+                          <Text style={[styles.budgetAlertName, { color: t.text }]}>{b.catName}</Text>
+                          <View style={[styles.budgetBadge, { backgroundColor: over ? Colors.expenseDim : Colors.warningDim }]}>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: barColor }}>
+                              {over ? `${Math.round(b.pct - 100)}% over` : `${Math.round(b.pct)}%`}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={[styles.budgetBarBg, { backgroundColor: t.surface }]}>
+                          <View style={[styles.budgetBarFill, { width: `${pctCapped}%`, backgroundColor: barColor }]} />
+                        </View>
+                        <Text style={[styles.budgetAlertSub, { color: t.textMuted }]}>
+                          {fmt(b.spent)} of {fmt(b.limit)} {b.period === 'monthly' ? 'this month' : 'this week'}
+                        </Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          )}
+
+          {/* Category Breakdown */}
+          {catBreakdown.length > 0 && (
+            <>
+              <Text style={[styles.sectionTitle, { color: t.text }]}>By Category</Text>
+              <View style={[styles.catList, { backgroundColor: t.card, borderColor: t.border }]}>
+                {catBreakdown.map((cat, i) => (
+                  <View
+                    key={cat.label}
+                    style={[styles.catRow, i < catBreakdown.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
+                  >
+                    <View style={[styles.catDot, { backgroundColor: cat.color }]} />
+                    <Text style={{ fontSize: 16, marginRight: 8 }}>{cat.emoji}</Text>
+                    <Text style={[styles.catLabel, { color: t.text, flex: 1 }]}>{cat.label}</Text>
+                    <View style={[styles.catBarBg, { backgroundColor: t.surface }]}>
+                      <View style={[styles.catBarFill, { width: `${cat.pct}%`, backgroundColor: cat.color }]} />
+                    </View>
+                    <Text style={[styles.catPct, { color: t.textSecondary }]}>{cat.pct}%</Text>
+                    <Text style={[styles.catAmount, { color: t.text }]}>{fmt(cat.amount)}</Text>
+                  </View>
+                ))}
+              </View>
+            </>
+          )}
+
+          {/* Recent Transactions */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: t.text }]}>Recent</Text>
+          </View>
+
+          {recentTx.length === 0 ? (
+            <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Text style={{ fontSize: 32, marginBottom: 8 }}>💸</Text>
+              <Text style={[styles.emptyText, { color: t.textMuted }]}>
+                No transactions yet.{'\n'}Add one to get started.
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.txList, { backgroundColor: t.card, borderColor: t.border }]}>
+              {recentTx.map((tx, i) => (
+                <View
+                  key={tx.id}
+                  style={[styles.txRow, i < recentTx.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border }]}
+                >
+                  <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
+                    <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? (tx.type === 'transfer' ? '↔' : '💰')}</Text>
+                  </View>
+                  <View style={styles.txInfo}>
+                    <Text style={[styles.txLabel, { color: t.text }]}>
+                      {tx.catName ?? (tx.type === 'transfer' ? 'Transfer' : 'Uncategorized')}
+                    </Text>
+                    <Text style={[styles.txMeta, { color: t.textMuted }]}>
+                      {tx.accName ?? '—'} · {fmtDate(tx.date instanceof Date ? tx.date : new Date(tx.date))}
+                    </Text>
+                  </View>
+                  <Text style={[styles.txAmount, {
+                    color: tx.type === 'income' ? Colors.income : tx.type === 'transfer' ? Colors.primary : Colors.expense,
+                  }]}>
+                    {tx.type === 'income' ? '+' : tx.type === 'transfer' ? '↔' : '−'}{fmt(tx.amount)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          <View style={{ height: 24 }} />
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -328,110 +535,87 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 20, paddingVertical: 12,
   },
   greeting: { fontSize: 13 },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   scroll: { paddingHorizontal: 20 },
+
+  // Net worth
   netWorthCard: { borderRadius: 20, padding: 24, marginBottom: 16 },
   netWorthLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },
-  netWorthAmount: {
-    color: '#fff',
-    fontSize: 36,
-    fontWeight: '700',
-    letterSpacing: -1,
-    marginBottom: 20,
-  },
+  netWorthAmount: { color: '#fff', fontSize: 36, fontWeight: '700', letterSpacing: -1, marginBottom: 20 },
   hiddenToggle: { alignSelf: 'flex-start', marginBottom: 12 },
   hiddenToggleText: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '500' },
   netWorthRow: { flexDirection: 'row', alignItems: 'center' },
   netWorthItem: { flex: 1 },
   netWorthItemLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginBottom: 2 },
   netWorthItemValue: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  netWorthDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    marginHorizontal: 16,
-  },
-  periodRow: {
-    flexDirection: 'row',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 16,
-  },
-  periodBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
+  netWorthDivider: { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 16 },
+
+  // Period
+  periodRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 16 },
+  periodBtn: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
   periodLabel: { fontSize: 13, fontWeight: '600' },
-  incExpRow: { flexDirection: 'row', marginBottom: 24 },
+
+  // Income/expense
+  incExpRow: { flexDirection: 'row', marginBottom: 12 },
   incExpCard: { borderRadius: 16, padding: 16 },
   incExpLabel: { fontSize: 12, fontWeight: '500', marginBottom: 4 },
   incExpValue: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+
+  // Savings rate
+  savingsStrip: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, padding: 12, marginBottom: 20, gap: 10 },
+  savingsLabel: { fontSize: 12, fontWeight: '500', width: 80 },
+  savingsBarBg: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden' },
+  savingsBarFill: { height: '100%', borderRadius: 3 },
+  savingsPct: { fontSize: 13, fontWeight: '700', width: 40, textAlign: 'right' },
+
+  // Section
   sectionTitle: { fontSize: 16, fontWeight: '600', marginBottom: 12 },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  catScroll: { marginHorizontal: -20, paddingHorizontal: 20, marginBottom: 24 },
-  catCard: {
-    width: 90,
-    height: 120,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginRight: 10,
-    padding: 10,
-    overflow: 'hidden',
-    justifyContent: 'flex-end',
-  },
-  catBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    opacity: 0.25,
-  },
-  catPct: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
-  catLabel: { fontSize: 11, marginBottom: 2 },
-  catAmount: { fontSize: 12, fontWeight: '600' },
-  emptyCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 32,
-    alignItems: 'center',
-  },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+
+  // 7-day chart
+  chartCard: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 24 },
+  barsRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  barCol: { alignItems: 'center', flex: 1 },
+  barAmount: { fontSize: 9, marginBottom: 4, textAlign: 'center' },
+  barWrapper: { height: 80, justifyContent: 'flex-end', alignItems: 'center', width: '100%' },
+  bar: { width: '55%', borderRadius: 4, minHeight: 4 },
+  barLabel: { fontSize: 10, marginTop: 6 },
+
+  // Budget alerts
+  budgetAlertCard: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 10 },
+  budgetAlertRow: { flexDirection: 'row', alignItems: 'center' },
+  budgetAlertTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  budgetAlertName: { fontSize: 14, fontWeight: '600' },
+  budgetBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
+  budgetBarBg: { height: 6, borderRadius: 3, overflow: 'hidden', marginBottom: 6 },
+  budgetBarFill: { height: '100%', borderRadius: 3 },
+  budgetAlertSub: { fontSize: 12 },
+
+  // Category breakdown (horizontal bar list)
+  catList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden', marginBottom: 24 },
+  catRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 6 },
+  catDot: { width: 8, height: 8, borderRadius: 4 },
+  catLabel: { fontSize: 13, fontWeight: '500' },
+  catBarBg: { width: 60, height: 5, borderRadius: 3, overflow: 'hidden' },
+  catBarFill: { height: '100%', borderRadius: 3 },
+  catPct: { fontSize: 12, width: 32, textAlign: 'right' },
+  catAmount: { fontSize: 13, fontWeight: '600', width: 60, textAlign: 'right' },
+
+  // Recent
+  emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center' },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
   txList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   txRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  txEmoji: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
+  txEmoji: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   txInfo: { flex: 1 },
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
-  txCategory: { fontSize: 12 },
+  txMeta: { fontSize: 12 },
   txAmount: { fontSize: 15, fontWeight: '600' },
 });
