@@ -366,182 +366,189 @@ export default function CustodyScreen() {
         <View style={{ height: 80 }} />
       </ScrollView>
 
-      {/* Add Entry Modal */}
+      {/* Add Entry Modal — person picker is inline (no nested modal) */}
       <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setShowAddModal(false)} />
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => { setShowPersonPicker(false); setShowAddModal(false); }} />
           <View style={[styles.sheet, { backgroundColor: t.card }]}>
             <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
-            <Text style={[styles.sheetTitle, { color: t.text }]}>Record Entry</Text>
 
-            {/* Mode toggle */}
-            <View style={[styles.modeToggle, { backgroundColor: t.surface }]}>
-              {(['received', 'returned'] as EntryMode[]).map((m) => (
-                <TouchableOpacity
-                  key={m}
-                  style={[
-                    styles.modeBtn,
-                    mode === m && { backgroundColor: m === 'received' ? Colors.income : Colors.expense },
-                  ]}
-                  onPress={() => setMode(m)}
-                >
-                  <Text style={[styles.modeBtnText, { color: mode === m ? '#fff' : t.textSecondary }]}>
-                    {m === 'received' ? '↓ Received' : '↑ Returned'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Amount */}
-            <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Amount</Text>
-            <TextInput
-              style={[styles.amtInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
-              value={amountText}
-              onChangeText={(v) => setAmountText(v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor={t.textMuted}
-            />
-
-            {/* Person picker — dropdown */}
-            <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Person</Text>
-            <TouchableOpacity
-              style={[styles.dropdownBtn, { backgroundColor: t.surface, borderColor: t.border }]}
-              onPress={() => setShowPersonPicker(true)}
-            >
-              <Text style={[styles.dropdownBtnText, { color: selectedPersonId ? t.text : t.textMuted }]}>
-                {selectedPersonId
-                  ? persons.find((p) => p.id === selectedPersonId)?.name ?? 'Select person…'
-                  : 'Select person…'}
-              </Text>
-              <Text style={{ color: t.textMuted, fontSize: 12 }}>▾</Text>
-            </TouchableOpacity>
-
-            {/* Inline add person */}
-            {showAddPerson && (
-              <View style={[styles.addPersonBox, { backgroundColor: t.surface, borderColor: t.border }]}>
-                <TextInput
-                  style={[styles.inlineInput, { color: t.text, borderBottomColor: t.border }]}
-                  placeholder="Name *"
-                  placeholderTextColor={t.textMuted}
-                  value={newPersonName}
-                  onChangeText={setNewPersonName}
-                  autoFocus
-                />
-                <TextInput
-                  style={[styles.inlineInput, { color: t.text, borderBottomColor: t.border }]}
-                  placeholder="Phone (optional)"
-                  placeholderTextColor={t.textMuted}
-                  value={newPersonPhone}
-                  onChangeText={setNewPersonPhone}
-                  keyboardType="phone-pad"
-                />
-                <TouchableOpacity
-                  style={[styles.addPersonBtn, { backgroundColor: Colors.primary }]}
-                  onPress={handleAddPerson}
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Add Person</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Account picker — filtered to accounts used by selected person */}
-            {(() => {
-              const personAccIds = selectedPersonId
-                ? new Set(entries.filter((e) => e.personId === selectedPersonId).map((e) => e.accountId))
-                : new Set<string>();
-              const filteredAccs = personAccIds.size > 0
-                ? dbAccounts.filter((a) => personAccIds.has(a.id))
-                : dbAccounts;
-              return (
-                <>
-                  <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Account</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-                    {filteredAccs.map((acc) => (
+            {/* ── Person picker view (replaces form when open) ── */}
+            {showPersonPicker ? (
+              <>
+                <View style={styles.pickerHeader}>
+                  <TouchableOpacity onPress={() => setShowPersonPicker(false)}>
+                    <Text style={{ color: Colors.primary, fontSize: 15 }}>← Back</Text>
+                  </TouchableOpacity>
+                  <Text style={[styles.sheetTitle, { color: t.text, marginBottom: 0 }]}>Select Person</Text>
+                  <View style={{ width: 60 }} />
+                </View>
+                <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 8 }}>
+                  {persons.map((p) => {
+                    const color = avatarColor(p.name);
+                    return (
                       <TouchableOpacity
-                        key={acc.id}
-                        style={[
-                          styles.personChip,
-                          {
-                            backgroundColor: selectedAccountId === acc.id ? Colors.primaryDim : t.surface,
-                            borderColor: selectedAccountId === acc.id ? Colors.primary : t.border,
-                          },
-                        ]}
-                        onPress={() => setSelectedAccountId(acc.id)}
+                        key={p.id}
+                        style={[styles.pickerRow, { borderBottomColor: t.border }]}
+                        onPress={() => handleSelectPerson(p.id)}
                       >
-                        <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
-                        <Text style={[styles.personChipText, { color: selectedAccountId === acc.id ? Colors.primary : t.text }]}>
-                          {acc.name}
-                        </Text>
+                        <View style={[styles.avatar, { backgroundColor: color + '33', marginRight: 12 }]}>
+                          <Text style={[styles.avatarText, { color }]}>{initials(p.name)}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.personName, { color: t.text }]}>{p.name}</Text>
+                          {p.phone ? <Text style={[styles.personSub, { color: t.textMuted }]}>{p.phone}</Text> : null}
+                        </View>
+                        {selectedPersonId === p.id && <Text style={{ color: Colors.primary, fontSize: 18 }}>✓</Text>}
                       </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </>
-              );
-            })()}
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[styles.pickerRow, { borderBottomColor: 'transparent' }]}
+                    onPress={() => { setShowPersonPicker(false); setShowAddPerson(true); }}
+                  >
+                    <View style={[styles.avatar, { backgroundColor: t.surface, marginRight: 12 }]}>
+                      <Text style={{ color: t.textMuted, fontSize: 20 }}>+</Text>
+                    </View>
+                    <Text style={[styles.personName, { color: Colors.primary }]}>Add New Person</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+              </>
+            ) : (
+              /* ── Main entry form ── */
+              <>
+                <Text style={[styles.sheetTitle, { color: t.text }]}>Record Entry</Text>
 
-            {/* Notes */}
-            <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Notes (optional)</Text>
-            <TextInput
-              style={[styles.notesInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
-              value={entryNotes}
-              onChangeText={setEntryNotes}
-              placeholder="e.g. Trip to Goa fund"
-              placeholderTextColor={t.textMuted}
-            />
+                {/* Mode toggle */}
+                <View style={[styles.modeToggle, { backgroundColor: t.surface }]}>
+                  {(['received', 'returned'] as EntryMode[]).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[
+                        styles.modeBtn,
+                        mode === m && { backgroundColor: m === 'received' ? Colors.income : Colors.expense },
+                      ]}
+                      onPress={() => setMode(m)}
+                    >
+                      <Text style={[styles.modeBtnText, { color: mode === m ? '#fff' : t.textSecondary }]}>
+                        {m === 'received' ? '↓ Received' : '↑ Returned'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
 
-            <TouchableOpacity
-              style={[
-                styles.saveBtn,
-                { backgroundColor: mode === 'received' ? Colors.income : Colors.expense, opacity: isSaving ? 0.7 : 1 },
-              ]}
-              onPress={handleSaveEntry}
-              disabled={isSaving}
-            >
-              <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : mode === 'received' ? 'Record Received' : 'Record Returned'}</Text>
-            </TouchableOpacity>
+                {/* Amount */}
+                <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Amount</Text>
+                <TextInput
+                  style={[styles.amtInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                  value={amountText}
+                  onChangeText={(v) => setAmountText(v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  placeholderTextColor={t.textMuted}
+                />
+
+                {/* Person picker button */}
+                <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Person</Text>
+                <TouchableOpacity
+                  style={[styles.dropdownBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+                  onPress={() => setShowPersonPicker(true)}
+                >
+                  <Text style={[styles.dropdownBtnText, { color: selectedPersonId ? t.text : t.textMuted }]}>
+                    {selectedPersonId
+                      ? persons.find((p) => p.id === selectedPersonId)?.name ?? 'Select person…'
+                      : 'Select person…'}
+                  </Text>
+                  <Text style={{ color: t.textMuted, fontSize: 12 }}>▾</Text>
+                </TouchableOpacity>
+
+                {/* Inline add person form */}
+                {showAddPerson && (
+                  <View style={[styles.addPersonBox, { backgroundColor: t.surface, borderColor: t.border }]}>
+                    <TextInput
+                      style={[styles.inlineInput, { color: t.text, borderBottomColor: t.border }]}
+                      placeholder="Name *"
+                      placeholderTextColor={t.textMuted}
+                      value={newPersonName}
+                      onChangeText={setNewPersonName}
+                      autoFocus
+                    />
+                    <TextInput
+                      style={[styles.inlineInput, { color: t.text, borderBottomColor: t.border }]}
+                      placeholder="Phone (optional)"
+                      placeholderTextColor={t.textMuted}
+                      value={newPersonPhone}
+                      onChangeText={setNewPersonPhone}
+                      keyboardType="phone-pad"
+                    />
+                    <TouchableOpacity
+                      style={[styles.addPersonBtn, { backgroundColor: Colors.primary }]}
+                      onPress={handleAddPerson}
+                    >
+                      <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Add Person</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Account picker — filtered to accounts used by selected person */}
+                {(() => {
+                  const personAccIds = selectedPersonId
+                    ? new Set(entries.filter((e) => e.personId === selectedPersonId).map((e) => e.accountId))
+                    : new Set<string>();
+                  const filteredAccs = personAccIds.size > 0
+                    ? dbAccounts.filter((a) => personAccIds.has(a.id))
+                    : dbAccounts;
+                  return (
+                    <>
+                      <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Account</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+                        {filteredAccs.map((acc) => (
+                          <TouchableOpacity
+                            key={acc.id}
+                            style={[
+                              styles.personChip,
+                              {
+                                backgroundColor: selectedAccountId === acc.id ? Colors.primaryDim : t.surface,
+                                borderColor: selectedAccountId === acc.id ? Colors.primary : t.border,
+                              },
+                            ]}
+                            onPress={() => setSelectedAccountId(acc.id)}
+                          >
+                            <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                            <Text style={[styles.personChipText, { color: selectedAccountId === acc.id ? Colors.primary : t.text }]}>
+                              {acc.name}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </>
+                  );
+                })()}
+
+                {/* Notes */}
+                <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Notes (optional)</Text>
+                <TextInput
+                  style={[styles.notesInput, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                  value={entryNotes}
+                  onChangeText={setEntryNotes}
+                  placeholder="e.g. Trip to Goa fund"
+                  placeholderTextColor={t.textMuted}
+                />
+
+                <TouchableOpacity
+                  style={[
+                    styles.saveBtn,
+                    { backgroundColor: mode === 'received' ? Colors.income : Colors.expense, opacity: isSaving ? 0.7 : 1 },
+                  ]}
+                  onPress={handleSaveEntry}
+                  disabled={isSaving}
+                >
+                  <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : mode === 'received' ? 'Record Received' : 'Record Returned'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Person picker modal */}
-      <Modal visible={showPersonPicker} transparent animationType="fade" onRequestClose={() => setShowPersonPicker(false)}>
-        <TouchableOpacity style={styles.pickerOverlay} activeOpacity={1} onPress={() => setShowPersonPicker(false)} />
-        <View style={[styles.pickerSheet, { backgroundColor: t.card }]}>
-          <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
-          <Text style={[styles.sheetTitle, { color: t.text }]}>Select Person</Text>
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {persons.map((p) => {
-              const color = avatarColor(p.name);
-              const isSelected = selectedPersonId === p.id;
-              return (
-                <TouchableOpacity
-                  key={p.id}
-                  style={[styles.pickerRow, { borderBottomColor: t.border }]}
-                  onPress={() => handleSelectPerson(p.id)}
-                >
-                  <View style={[styles.avatar, { backgroundColor: color + '33', marginRight: 12 }]}>
-                    <Text style={[styles.avatarText, { color }]}>{initials(p.name)}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.personName, { color: t.text }]}>{p.name}</Text>
-                    {p.phone ? <Text style={[styles.personSub, { color: t.textMuted }]}>{p.phone}</Text> : null}
-                  </View>
-                  {isSelected && <Text style={{ color: Colors.primary, fontSize: 18 }}>✓</Text>}
-                </TouchableOpacity>
-              );
-            })}
-            <TouchableOpacity
-              style={[styles.pickerRow, { borderBottomColor: 'transparent' }]}
-              onPress={() => { setShowPersonPicker(false); setShowAddPerson(true); }}
-            >
-              <View style={[styles.avatar, { backgroundColor: t.surface, marginRight: 12 }]}>
-                <Text style={{ color: t.textMuted, fontSize: 20 }}>+</Text>
-              </View>
-              <Text style={[styles.personName, { color: Colors.primary }]}>Add New Person</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -735,5 +742,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
 });

@@ -35,6 +35,10 @@
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Flowr needs access to your photo library to attach bill receipts to transactions.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Flowr needs camera access to photograph bill receipts.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

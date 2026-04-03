@@ -20,6 +20,7 @@
     "expo-sqlite": "^55.0.11",
     "react": "19.2.3",
     "react-native": "0.84.1",
+    "react-native-image-picker": "^8.2.1",
     "react-native-safe-area-context": "^5.5.2",
     "react-native-screens": "^4.24.0",
     "uuid": "^9.0.1"
