@@ -21,10 +21,10 @@ import { getDb } from '../db/client';
 import { accounts, transactions, categories } from '../db/schema';
 import { eq, and, asc } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
-import type { TabParamList, EditTxParams } from '../navigation/types';
+import type { TabParamList, EditTxParams, MainTabNav } from '../navigation/types';
 
 type TxType = 'expense' | 'income' | 'transfer';
-type Nav = BottomTabNavigationProp<TabParamList>;
+type Nav = MainTabNav;
 
 type DbAccount = { id: string; name: string; icon: string; type: string; balance: number; creditLimit: number | null };
 type DbCategory = { id: string; name: string; emoji: string };
@@ -305,8 +305,9 @@ export default function AddTransactionScreen() {
           .where(eq(transactions.id, editTx.id));
       } else {
         // Insert new transaction
+        const newTxId = genId();
         await db.insert(transactions).values({
-          id: genId(),
+          id: newTxId,
           type,
           amount: amt,
           accountId,
@@ -318,9 +319,62 @@ export default function AddTransactionScreen() {
           createdAt: now,
           updatedAt: now,
         });
+
+        // Apply new balance effects
+        if (type === 'expense') {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance - ${amt}`, updatedAt: now })
+            .where(eq(accounts.id, accountId));
+        } else if (type === 'income') {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+            .where(eq(accounts.id, accountId));
+        } else if (type === 'transfer' && toAccountId) {
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance - ${amt}`, updatedAt: now })
+            .where(eq(accounts.id, accountId));
+          await db
+            .update(accounts)
+            .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+            .where(eq(accounts.id, toAccountId));
+        }
+
+        resetForm();
+        navigation.setParams({ edit: undefined, preset: undefined } as any);
+
+        // Offer to split expense with others
+        if (type === 'expense') {
+          Alert.alert(
+            'Split this expense?',
+            'Would you like to split this expense with others?',
+            [
+              {
+                text: 'No', style: 'cancel',
+                onPress: () => navigation.navigate('Transactions', undefined),
+              },
+              {
+                text: 'Split it',
+                onPress: () => {
+                  navigation.navigate('Split', {
+                    existingTxId: newTxId,
+                    existingAmount: amt,
+                    existingAccountId: accountId!,
+                    existingDesc: notes.trim() || null,
+                  });
+                },
+              },
+            ],
+          );
+        } else {
+          navigation.navigate('Transactions', undefined);
+        }
+        return;
       }
 
-      // Apply new balance effects
+      // Apply new balance effects for edit path
       if (type === 'expense') {
         await db
           .update(accounts)

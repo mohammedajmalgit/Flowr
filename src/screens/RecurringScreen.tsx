@@ -1,161 +1,1011 @@
-import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  Modal,
+  TextInput,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Switch,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
+import { getDb } from '../db/client';
+import { recurring, emis, transactions, accounts, categories } from '../db/schema';
+import type { Recurring, Emi } from '../db/schema';
+import { eq, asc, desc } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 
 type Tab = 'Recurring' | 'EMIs';
 
-const RECURRING = [
-  { id: '1', label: 'Rent', amount: 18000, freq: 'Monthly', next: 'Jul 1', emoji: '🏠', account: 'Federal' },
-  { id: '2', label: 'Netflix', amount: 649, freq: 'Monthly', next: 'Jun 14', emoji: '🎬', account: 'Axis CC' },
-  { id: '3', label: 'Spotify', amount: 119, freq: 'Monthly', next: 'Jun 21', emoji: '🎵', account: 'Axis CC' },
-  { id: '4', label: 'Gym', amount: 2000, freq: 'Monthly', next: 'Jul 1', emoji: '🏋️', account: 'Cash' },
-  { id: '5', label: 'Salary', amount: 85000, freq: 'Monthly', next: 'Jul 1', emoji: '💼', account: 'Federal', isIncome: true },
-];
+type FreqType = 'daily' | 'weekly' | 'monthly' | 'custom';
 
-const EMIS = [
-  {
-    id: '1',
-    label: 'Car Loan',
-    bank: 'SBI',
-    emoji: '🚗',
-    amount: 8500,
-    totalInstallments: 48,
-    paid: 20,
-    startDate: 'Oct 2023',
-    endDate: 'Sep 2027',
-    totalAmount: 408000,
-  },
-  {
-    id: '2',
-    label: 'Axis Credit Card EMI',
-    bank: 'Axis Bank',
-    emoji: '💳',
-    amount: 4200,
-    totalInstallments: 18,
-    paid: 4,
-    startDate: 'Mar 2025',
-    endDate: 'Aug 2026',
-    totalAmount: 75600,
-  },
-];
+type DbAccount = { id: string; name: string; icon: string };
+type DbCategory = { id: string; name: string; emoji: string; type: string };
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 function fmt(n: number): string {
-  return n >= 1000 ? `₹${(n / 1000).toFixed(1)}K` : `₹${n}`;
+  const abs = Math.abs(n);
+  if (abs >= 100000) return `₹${(abs / 100000).toFixed(2)}L`;
+  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
+  return `₹${abs.toFixed(0)}`;
 }
 
+function genId(prefix = 'r'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function parseDate(s: string): Date | null {
+  const parts = s.split('/');
+  if (parts.length !== 3) return null;
+  const [dd, mm, yyyy] = parts.map(Number);
+  if (!dd || !mm || !yyyy || yyyy < 2000) return null;
+  const d = new Date(yyyy, mm - 1, dd);
+  if (isNaN(d.getTime())) return null;
+  return d;
+}
+
+function formatDate(d: Date): string {
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
+function shortDate(d: Date): string {
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' });
+}
+
+function computeNextDue(current: Date, frequency: FreqType, intervalDays?: number | null): Date {
+  const next = new Date(current);
+  switch (frequency) {
+    case 'daily':   next.setDate(next.getDate() + 1); break;
+    case 'weekly':  next.setDate(next.getDate() + 7); break;
+    case 'monthly': next.setMonth(next.getMonth() + 1); break;
+    case 'custom':  next.setDate(next.getDate() + (intervalDays ?? 30)); break;
+  }
+  return next;
+}
+
+function freqLabel(r: Recurring): string {
+  if (r.frequency === 'custom') return `Every ${r.intervalDays ?? '?'} days`;
+  return r.frequency.charAt(0).toUpperCase() + r.frequency.slice(1);
+}
+
+function isDueToday(nextDue: Date): boolean {
+  const today = new Date();
+  return nextDue <= today;
+}
+
+// ---------------------------------------------------------------------------
+// Recurring form state
+// ---------------------------------------------------------------------------
+type RForm = {
+  label: string;
+  type: 'income' | 'expense';
+  amount: string;
+  categoryId: string | null;
+  accountId: string | null;
+  frequency: FreqType;
+  intervalDays: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+};
+
+function emptyRForm(): RForm {
+  return {
+    label: '',
+    type: 'expense',
+    amount: '',
+    categoryId: null,
+    accountId: null,
+    frequency: 'monthly',
+    intervalDays: '30',
+    startDate: formatDate(new Date()),
+    endDate: '',
+    isActive: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// EMI form state
+// ---------------------------------------------------------------------------
+type EForm = {
+  label: string;
+  amount: string;
+  totalInstallments: string;
+  accountId: string | null;
+  categoryId: string | null;
+  startDate: string;
+};
+
+function emptyEForm(): EForm {
+  return {
+    label: '',
+    amount: '',
+    totalInstallments: '',
+    accountId: null,
+    categoryId: null,
+    startDate: formatDate(new Date()),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
 export default function RecurringScreen() {
   const t = useTheme();
   const [activeTab, setActiveTab] = useState<Tab>('Recurring');
 
+  const [recurringList, setRecurringList] = useState<Recurring[]>([]);
+  const [emiList, setEmiList] = useState<Emi[]>([]);
+  const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
+  const [dbCategories, setDbCategories] = useState<DbCategory[]>([]);
+  const [accountMap, setAccountMap] = useState<Record<string, DbAccount>>({});
+  const [categoryMap, setCategoryMap] = useState<Record<string, DbCategory>>({});
+
+  // Recurring form
+  const [showRForm, setShowRForm] = useState(false);
+  const [editingRId, setEditingRId] = useState<string | null>(null);
+  const [rForm, setRForm] = useState<RForm>(emptyRForm());
+  const [rSaving, setRSaving] = useState(false);
+
+  // EMI form
+  const [showEForm, setShowEForm] = useState(false);
+  const [editingEId, setEditingEId] = useState<string | null>(null);
+  const [eForm, setEForm] = useState<EForm>(emptyEForm());
+  const [eSaving, setESaving] = useState(false);
+
+  // ---------------------------------------------------------------------------
+  // Load
+  // ---------------------------------------------------------------------------
+  const loadData = useCallback(async () => {
+    const db = getDb();
+    const [rList, eList, accs, cats] = await Promise.all([
+      db.select().from(recurring).orderBy(asc(recurring.nextDue)),
+      db.select().from(emis).orderBy(asc(emis.startDate)),
+      db.select({ id: accounts.id, name: accounts.name, icon: accounts.icon })
+        .from(accounts).where(eq(accounts.isArchived, false)).orderBy(asc(accounts.name)),
+      db.select({ id: categories.id, name: categories.name, emoji: categories.emoji, type: categories.type })
+        .from(categories).orderBy(asc(categories.name)),
+    ]);
+    setRecurringList(rList);
+    setEmiList(eList);
+    setDbAccounts(accs);
+    setDbCategories(cats);
+    const aMap: Record<string, DbAccount> = {};
+    accs.forEach((a) => { aMap[a.id] = a; });
+    setAccountMap(aMap);
+    const cMap: Record<string, DbCategory> = {};
+    cats.forEach((c) => { cMap[c.id] = c; });
+    setCategoryMap(cMap);
+  }, []);
+
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+
+  // ---------------------------------------------------------------------------
+  // Log recurring transaction now
+  // ---------------------------------------------------------------------------
+  async function handleLogNow(rule: Recurring) {
+    Alert.alert(
+      'Log Now',
+      `Log "${rule.label}" (${fmt(rule.amount)}) now?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Log',
+          onPress: async () => {
+            const db = getDb();
+            const now = new Date();
+            const newNextDue = computeNextDue(rule.nextDue, rule.frequency as FreqType, rule.intervalDays);
+            const isExpired = rule.endDate && newNextDue > rule.endDate;
+
+            await db.insert(transactions).values({
+              id: genId('tx'),
+              type: rule.type,
+              amount: rule.amount,
+              categoryId: rule.categoryId ?? null,
+              accountId: rule.accountId,
+              date: now,
+              notes: rule.label,
+              recurringId: rule.id,
+              createdAt: now,
+              updatedAt: now,
+            });
+
+            const balanceDelta = rule.type === 'income' ? rule.amount : -rule.amount;
+            await db.update(accounts)
+              .set({ balance: sql`balance + ${balanceDelta}`, updatedAt: now })
+              .where(eq(accounts.id, rule.accountId));
+
+            await db.update(recurring)
+              .set({
+                nextDue: newNextDue,
+                isActive: isExpired ? false : rule.isActive,
+              })
+              .where(eq(recurring.id, rule.id));
+
+            loadData();
+          },
+        },
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toggle recurring active
+  // ---------------------------------------------------------------------------
+  async function handleToggleActive(rule: Recurring) {
+    const db = getDb();
+    await db.update(recurring)
+      .set({ isActive: !rule.isActive })
+      .where(eq(recurring.id, rule.id));
+    loadData();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delete recurring
+  // ---------------------------------------------------------------------------
+  function handleDeleteRecurring(rule: Recurring) {
+    Alert.alert('Delete', `Delete "${rule.label}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          const db = getDb();
+          await db.delete(recurring).where(eq(recurring.id, rule.id));
+          loadData();
+        },
+      },
+    ]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Save recurring rule
+  // ---------------------------------------------------------------------------
+  async function saveRecurring() {
+    const label = rForm.label.trim();
+    if (!label) { Alert.alert('Required', 'Enter a label.'); return; }
+    const amount = parseFloat(rForm.amount);
+    if (!amount || amount <= 0) { Alert.alert('Required', 'Enter a valid amount.'); return; }
+    if (!rForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
+    const startDate = parseDate(rForm.startDate);
+    if (!startDate) { Alert.alert('Invalid', 'Enter start date as DD/MM/YYYY.'); return; }
+    const endDate = rForm.endDate ? parseDate(rForm.endDate) : null;
+    if (rForm.endDate && !endDate) { Alert.alert('Invalid', 'Enter end date as DD/MM/YYYY.'); return; }
+
+    const nextDue = editingRId
+      ? (recurringList.find((r) => r.id === editingRId)?.nextDue ?? startDate)
+      : startDate;
+
+    setRSaving(true);
+    try {
+      const db = getDb();
+      if (editingRId) {
+        await db.update(recurring).set({
+          label,
+          type: rForm.type,
+          amount,
+          categoryId: rForm.categoryId,
+          accountId: rForm.accountId!,
+          frequency: rForm.frequency,
+          intervalDays: rForm.frequency === 'custom' ? parseInt(rForm.intervalDays, 10) || 30 : null,
+          startDate,
+          endDate,
+          isActive: rForm.isActive,
+        }).where(eq(recurring.id, editingRId));
+      } else {
+        await db.insert(recurring).values({
+          id: genId('rec'),
+          label,
+          type: rForm.type,
+          amount,
+          categoryId: rForm.categoryId,
+          accountId: rForm.accountId!,
+          frequency: rForm.frequency,
+          intervalDays: rForm.frequency === 'custom' ? parseInt(rForm.intervalDays, 10) || 30 : null,
+          startDate,
+          endDate,
+          nextDue,
+          isActive: rForm.isActive,
+          createdAt: new Date(),
+        });
+      }
+      setShowRForm(false);
+      loadData();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to save.');
+    } finally {
+      setRSaving(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Log EMI payment
+  // ---------------------------------------------------------------------------
+  async function handleLogEmiPayment(emi: Emi) {
+    Alert.alert(
+      'Log Payment',
+      `Log installment #${emi.paidInstallments + 1} of ${emi.totalInstallments} for "${emi.label}" (${fmt(emi.amount)})?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Log',
+          onPress: async () => {
+            const db = getDb();
+            const now = new Date();
+            const newPaid = emi.paidInstallments + 1;
+            const isFullyPaid = newPaid >= emi.totalInstallments;
+
+            await db.insert(transactions).values({
+              id: genId('tx'),
+              type: 'expense',
+              amount: emi.amount,
+              categoryId: emi.categoryId ?? null,
+              accountId: emi.accountId,
+              date: now,
+              notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
+              createdAt: now,
+              updatedAt: now,
+            });
+
+            await db.update(accounts)
+              .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
+              .where(eq(accounts.id, emi.accountId));
+
+            await db.update(emis)
+              .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
+              .where(eq(emis.id, emi.id));
+
+            loadData();
+          },
+        },
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Foreclose EMI
+  // ---------------------------------------------------------------------------
+  function handleForeclose(emi: Emi) {
+    Alert.alert(
+      'Foreclose EMI',
+      `Mark "${emi.label}" as settled/foreclosed? No more installments will be due.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Foreclose', style: 'destructive',
+          onPress: async () => {
+            const db = getDb();
+            await db.update(emis).set({ isSettled: true }).where(eq(emis.id, emi.id));
+            loadData();
+          },
+        },
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delete EMI
+  // ---------------------------------------------------------------------------
+  function handleDeleteEmi(emi: Emi) {
+    Alert.alert('Delete', `Delete "${emi.label}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          const db = getDb();
+          await db.delete(emis).where(eq(emis.id, emi.id));
+          loadData();
+        },
+      },
+    ]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Save EMI
+  // ---------------------------------------------------------------------------
+  async function saveEmi() {
+    const label = eForm.label.trim();
+    if (!label) { Alert.alert('Required', 'Enter a label.'); return; }
+    const amount = parseFloat(eForm.amount);
+    if (!amount || amount <= 0) { Alert.alert('Required', 'Enter monthly installment amount.'); return; }
+    const totalInstallments = parseInt(eForm.totalInstallments, 10);
+    if (!totalInstallments || totalInstallments <= 0) { Alert.alert('Required', 'Enter total number of installments.'); return; }
+    if (!eForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
+    const startDate = parseDate(eForm.startDate);
+    if (!startDate) { Alert.alert('Invalid', 'Enter start date as DD/MM/YYYY.'); return; }
+    const endDate = new Date(startDate);
+    endDate.setMonth(endDate.getMonth() + totalInstallments);
+
+    setESaving(true);
+    try {
+      const db = getDb();
+      if (editingEId) {
+        const existing = emiList.find((e) => e.id === editingEId);
+        await db.update(emis).set({
+          label,
+          amount,
+          totalInstallments,
+          accountId: eForm.accountId!,
+          categoryId: eForm.categoryId,
+          startDate,
+          endDate,
+        }).where(eq(emis.id, editingEId));
+      } else {
+        await db.insert(emis).values({
+          id: genId('emi'),
+          label,
+          amount,
+          totalInstallments,
+          paidInstallments: 0,
+          accountId: eForm.accountId!,
+          categoryId: eForm.categoryId,
+          startDate,
+          endDate,
+          isSettled: false,
+          createdAt: new Date(),
+        });
+      }
+      setShowEForm(false);
+      loadData();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to save.');
+    } finally {
+      setESaving(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Due counts for badges
+  // ---------------------------------------------------------------------------
+  const dueRecurringCount = recurringList.filter(
+    (r) => r.isActive && isDueToday(new Date(r.nextDue)),
+  ).length;
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+  const expenseCategories = dbCategories.filter((c) => c.type === 'expense');
+  const incomeCategories = dbCategories.filter((c) => c.type === 'income');
+  const rFormCategories = rForm.type === 'income' ? incomeCategories : expenseCategories;
+
   return (
-    <ScrollView style={[{ flex: 1, backgroundColor: t.bg }]} contentContainerStyle={styles.scroll}>
-      {/* Tab Switcher */}
-      <View style={[styles.tabRow, { backgroundColor: t.surface }]}>
-        {(['Recurring', 'EMIs'] as Tab[]).map((tab) => (
-          <TouchableOpacity
-            key={tab}
-            style={[styles.tabBtn, activeTab === tab && { backgroundColor: Colors.primary }]}
-            onPress={() => setActiveTab(tab)}
-          >
-            <Text style={[styles.tabLabel, { color: activeTab === tab ? '#fff' : t.textSecondary }]}>
-              {tab}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <TouchableOpacity style={[styles.addBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}>
-        <Text style={{ color: Colors.primary, fontSize: 16, fontWeight: '600' }}>+ Add {activeTab === 'EMIs' ? 'EMI' : 'Recurring'}</Text>
-      </TouchableOpacity>
-
-      {activeTab === 'Recurring' && (
-        <View style={[styles.list, { backgroundColor: t.card, borderColor: t.border }]}>
-          {RECURRING.map((r, i) => (
-            <View
-              key={r.id}
-              style={[
-                styles.recurRow,
-                i < RECURRING.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
-              ]}
+    <View style={[{ flex: 1, backgroundColor: t.bg }]}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Tab Switcher */}
+        <View style={[styles.tabRow, { backgroundColor: t.surface }]}>
+          {(['Recurring', 'EMIs'] as Tab[]).map((tab) => (
+            <TouchableOpacity
+              key={tab}
+              style={[styles.tabBtn, activeTab === tab && { backgroundColor: Colors.primary }]}
+              onPress={() => setActiveTab(tab)}
             >
-              <View style={[styles.emojiBox, { backgroundColor: t.surface }]}>
-                <Text style={{ fontSize: 18 }}>{r.emoji}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.recurLabel, { color: t.text }]}>{r.label}</Text>
-                <Text style={[styles.recurMeta, { color: t.textMuted }]}>
-                  {r.freq} · {r.account} · Next: {r.next}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.recurAmount,
-                  { color: r.isIncome ? Colors.income : Colors.expense },
-                ]}
-              >
-                {r.isIncome ? '+' : '−'}{fmt(r.amount)}
+              <Text style={[styles.tabLabel, { color: activeTab === tab ? '#fff' : t.textSecondary }]}>
+                {tab}
+                {tab === 'Recurring' && dueRecurringCount > 0 && (
+                  <Text style={{ color: activeTab === tab ? '#ffffffaa' : Colors.warning }}>
+                    {' '}({dueRecurringCount} due)
+                  </Text>
+                )}
               </Text>
-            </View>
+            </TouchableOpacity>
           ))}
         </View>
-      )}
 
-      {activeTab === 'EMIs' && (
-        <>
-          {EMIS.map((emi) => {
-            const remaining = emi.totalInstallments - emi.paid;
-            const pct = (emi.paid / emi.totalInstallments) * 100;
-            const totalRemaining = remaining * emi.amount;
+        {/* Add button */}
+        <TouchableOpacity
+          style={[styles.addBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
+          onPress={() => {
+            if (activeTab === 'Recurring') {
+              setEditingRId(null);
+              setRForm(emptyRForm());
+              setShowRForm(true);
+            } else {
+              setEditingEId(null);
+              setEForm(emptyEForm());
+              setShowEForm(true);
+            }
+          }}
+        >
+          <Text style={{ color: Colors.primary, fontSize: 15, fontWeight: '600' }}>
+            + Add {activeTab === 'EMIs' ? 'EMI' : 'Recurring'}
+          </Text>
+        </TouchableOpacity>
 
-            return (
-              <View key={emi.id} style={[styles.emiCard, { backgroundColor: t.card, borderColor: t.border }]}>
-                <View style={styles.emiHeader}>
-                  <Text style={{ fontSize: 22, marginRight: 12 }}>{emi.emoji}</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.emiLabel, { color: t.text }]}>{emi.label}</Text>
-                    <Text style={[styles.emiBankDate, { color: t.textMuted }]}>
-                      {emi.bank} · {emi.startDate} – {emi.endDate}
-                    </Text>
-                  </View>
-                  <Text style={[styles.emiMonthly, { color: Colors.expense }]}>
-                    {fmt(emi.amount)}/mo
-                  </Text>
-                </View>
-
-                <View style={[styles.progressBg, { backgroundColor: t.surface }]}>
-                  <View style={[styles.progressFill, { width: `${pct}%`, backgroundColor: Colors.primary }]} />
-                </View>
-
-                <View style={styles.emiStats}>
-                  <View style={styles.emiStat}>
-                    <Text style={[styles.emiStatVal, { color: Colors.income }]}>{emi.paid}</Text>
-                    <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Paid</Text>
-                  </View>
-                  <View style={styles.emiStat}>
-                    <Text style={[styles.emiStatVal, { color: Colors.warning }]}>{remaining}</Text>
-                    <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Left</Text>
-                  </View>
-                  <View style={styles.emiStat}>
-                    <Text style={[styles.emiStatVal, { color: t.text }]}>{fmt(emi.totalAmount)}</Text>
-                    <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Total</Text>
-                  </View>
-                  <View style={styles.emiStat}>
-                    <Text style={[styles.emiStatVal, { color: Colors.expense }]}>{fmt(totalRemaining)}</Text>
-                    <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Remaining</Text>
-                  </View>
-                </View>
-
-                <TouchableOpacity style={[styles.foreclosureBtn, { borderTopColor: t.border }]}>
-                  <Text style={[styles.foreclosureText, { color: t.textSecondary }]}>Mark as foreclosed</Text>
-                </TouchableOpacity>
+        {/* ---- Recurring Tab ---- */}
+        {activeTab === 'Recurring' && (
+          <>
+            {recurringList.length === 0 && (
+              <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+                <Text style={{ fontSize: 36, marginBottom: 10 }}>🔁</Text>
+                <Text style={[styles.emptyText, { color: t.textMuted }]}>
+                  No recurring rules yet.{'\n'}Add salary, subscriptions, or regular bills.
+                </Text>
               </View>
-            );
-          })}
-        </>
-      )}
+            )}
+            {recurringList.map((rule) => {
+              const acc = accountMap[rule.accountId];
+              const cat = rule.categoryId ? categoryMap[rule.categoryId] : null;
+              const due = isDueToday(new Date(rule.nextDue));
+              return (
+                <TouchableOpacity
+                  key={rule.id}
+                  style={[styles.recurCard, { backgroundColor: t.card, borderColor: due && rule.isActive ? Colors.warning : t.border }]}
+                  onLongPress={() => {
+                    Alert.alert(rule.label, 'What do you want to do?', [
+                      { text: 'Edit', onPress: () => {
+                        setEditingRId(rule.id);
+                        setRForm({
+                          label: rule.label,
+                          type: rule.type as 'income' | 'expense',
+                          amount: String(rule.amount),
+                          categoryId: rule.categoryId ?? null,
+                          accountId: rule.accountId,
+                          frequency: rule.frequency as FreqType,
+                          intervalDays: String(rule.intervalDays ?? 30),
+                          startDate: formatDate(new Date(rule.startDate)),
+                          endDate: rule.endDate ? formatDate(new Date(rule.endDate)) : '',
+                          isActive: rule.isActive,
+                        });
+                        setShowRForm(true);
+                      }},
+                      { text: 'Delete', style: 'destructive', onPress: () => handleDeleteRecurring(rule) },
+                      { text: 'Cancel', style: 'cancel' },
+                    ]);
+                  }}
+                >
+                  <View style={styles.recurTop}>
+                    <View style={[styles.recurIcon, { backgroundColor: rule.type === 'income' ? '#34D39922' : '#F8717122' }]}>
+                      <Text style={{ fontSize: 18 }}>{cat?.emoji ?? (rule.type === 'income' ? '💰' : '💸')}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.recurLabel, { color: t.text }]}>{rule.label}</Text>
+                      <Text style={[styles.recurMeta, { color: t.textMuted }]}>
+                        {freqLabel(rule)} · {acc?.icon ?? ''} {acc?.name ?? '—'}
+                        {cat ? ` · ${cat.name}` : ''}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.recurAmount, { color: rule.type === 'income' ? Colors.income : Colors.expense }]}>
+                        {rule.type === 'income' ? '+' : '−'}{fmt(rule.amount)}
+                      </Text>
+                      <Text style={[styles.recurNextDue, { color: due ? Colors.warning : t.textMuted }]}>
+                        {due ? '⚡ Due' : `Next: ${shortDate(new Date(rule.nextDue))}`}
+                      </Text>
+                    </View>
+                  </View>
 
-      <View style={{ height: 32 }} />
-    </ScrollView>
+                  <View style={[styles.recurFooter, { borderTopColor: t.border }]}>
+                    <View style={styles.recurToggleRow}>
+                      <Text style={[styles.recurToggleLabel, { color: t.textMuted }]}>
+                        {rule.isActive ? 'Active' : 'Paused'}
+                      </Text>
+                      <Switch
+                        value={rule.isActive}
+                        onValueChange={() => handleToggleActive(rule)}
+                        trackColor={{ false: t.border, true: Colors.primary + '88' }}
+                        thumbColor={rule.isActive ? Colors.primary : t.textMuted}
+                        style={{ transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }}
+                      />
+                    </View>
+                    {rule.isActive && (
+                      <TouchableOpacity
+                        style={[styles.logNowBtn, { backgroundColor: due ? Colors.warning + '22' : Colors.primaryDim, borderColor: due ? Colors.warning : Colors.primary }]}
+                        onPress={() => handleLogNow(rule)}
+                      >
+                        <Text style={[styles.logNowText, { color: due ? Colors.warning : Colors.primary }]}>Log Now</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </>
+        )}
+
+        {/* ---- EMI Tab ---- */}
+        {activeTab === 'EMIs' && (
+          <>
+            {emiList.length === 0 && (
+              <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+                <Text style={{ fontSize: 36, marginBottom: 10 }}>📋</Text>
+                <Text style={[styles.emptyText, { color: t.textMuted }]}>
+                  No EMIs yet.{'\n'}Track loans, credit card EMIs, and installments.
+                </Text>
+              </View>
+            )}
+            {emiList.map((emi) => {
+              const remaining = emi.totalInstallments - emi.paidInstallments;
+              const pct = (emi.paidInstallments / emi.totalInstallments) * 100;
+              const totalPaid = emi.paidInstallments * emi.amount;
+              const totalRemaining = remaining * emi.amount;
+              const acc = accountMap[emi.accountId];
+              const cat = emi.categoryId ? categoryMap[emi.categoryId] : null;
+              return (
+                <TouchableOpacity
+                  key={emi.id}
+                  style={[styles.emiCard, { backgroundColor: t.card, borderColor: t.border }]}
+                  onLongPress={() => {
+                    Alert.alert(emi.label, 'What do you want to do?', [
+                      { text: 'Edit', onPress: () => {
+                        setEditingEId(emi.id);
+                        setEForm({
+                          label: emi.label,
+                          amount: String(emi.amount),
+                          totalInstallments: String(emi.totalInstallments),
+                          accountId: emi.accountId,
+                          categoryId: emi.categoryId ?? null,
+                          startDate: formatDate(new Date(emi.startDate)),
+                        });
+                        setShowEForm(true);
+                      }},
+                      { text: 'Delete', style: 'destructive', onPress: () => handleDeleteEmi(emi) },
+                      { text: 'Cancel', style: 'cancel' },
+                    ]);
+                  }}
+                >
+                  <View style={styles.emiHeader}>
+                    <View style={[styles.recurIcon, { backgroundColor: '#F8717122' }]}>
+                      <Text style={{ fontSize: 18 }}>{cat?.emoji ?? '📋'}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.emiTitleRow}>
+                        <Text style={[styles.emiLabel, { color: t.text }]}>{emi.label}</Text>
+                        {emi.isSettled && (
+                          <View style={[styles.settledBadge, { backgroundColor: Colors.income + '22' }]}>
+                            <Text style={{ color: Colors.income, fontSize: 11, fontWeight: '600' }}>SETTLED</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={[styles.emiMeta, { color: t.textMuted }]}>
+                        {acc?.icon ?? ''} {acc?.name ?? '—'}
+                        {' · '}{shortDate(new Date(emi.startDate))} – {shortDate(new Date(emi.endDate))}
+                      </Text>
+                    </View>
+                    <Text style={[styles.emiMonthly, { color: Colors.expense }]}>{fmt(emi.amount)}/mo</Text>
+                  </View>
+
+                  <View style={[styles.progressBg, { backgroundColor: t.surface }]}>
+                    <View style={[styles.progressFill, { width: `${Math.min(100, pct)}%`, backgroundColor: emi.isSettled ? Colors.income : Colors.primary }]} />
+                  </View>
+
+                  <View style={styles.emiStats}>
+                    <View style={styles.emiStat}>
+                      <Text style={[styles.emiStatVal, { color: Colors.income }]}>{emi.paidInstallments}</Text>
+                      <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Paid</Text>
+                    </View>
+                    <View style={styles.emiStat}>
+                      <Text style={[styles.emiStatVal, { color: Colors.warning }]}>{remaining}</Text>
+                      <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Left</Text>
+                    </View>
+                    <View style={styles.emiStat}>
+                      <Text style={[styles.emiStatVal, { color: Colors.income }]}>{fmt(totalPaid)}</Text>
+                      <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Paid ₹</Text>
+                    </View>
+                    <View style={styles.emiStat}>
+                      <Text style={[styles.emiStatVal, { color: Colors.expense }]}>{fmt(totalRemaining)}</Text>
+                      <Text style={[styles.emiStatLabel, { color: t.textMuted }]}>Remaining</Text>
+                    </View>
+                  </View>
+
+                  {!emi.isSettled && (
+                    <View style={[styles.emiBtns, { borderTopColor: t.border }]}>
+                      <TouchableOpacity
+                        style={[styles.emiLogBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
+                        onPress={() => handleLogEmiPayment(emi)}
+                        disabled={remaining <= 0}
+                      >
+                        <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '600' }}>
+                          Log Payment #{emi.paidInstallments + 1}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.emiForecloseBtn, { borderColor: t.border }]}
+                        onPress={() => handleForeclose(emi)}
+                      >
+                        <Text style={{ color: t.textMuted, fontSize: 13 }}>Foreclose</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </>
+        )}
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+
+      {/* ========================================================= */}
+      {/* Recurring Form Modal                                       */}
+      {/* ========================================================= */}
+      <Modal visible={showRForm} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowRForm(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <SafeAreaView style={[{ flex: 1, backgroundColor: t.bg }]} edges={['top', 'bottom']}>
+            <View style={[styles.sheetHeader, { borderBottomColor: t.border }]}>
+              <TouchableOpacity onPress={() => setShowRForm(false)}>
+                <Text style={{ color: Colors.primary, fontSize: 16 }}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={[styles.sheetTitle, { color: t.text }]}>
+                {editingRId ? 'Edit Recurring' : 'New Recurring'}
+              </Text>
+              <TouchableOpacity onPress={saveRecurring} disabled={rSaving}>
+                {rSaving ? (
+                  <ActivityIndicator color={Colors.primary} />
+                ) : (
+                  <Text style={{ color: Colors.primary, fontSize: 16, fontWeight: '700' }}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
+              {/* Type */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>TYPE</Text>
+              <View style={[styles.modeToggle, { backgroundColor: t.surface }]}>
+                {(['income', 'expense'] as const).map((tp) => (
+                  <TouchableOpacity
+                    key={tp}
+                    style={[styles.modeBtn, rForm.type === tp && { backgroundColor: tp === 'income' ? Colors.income : Colors.expense }]}
+                    onPress={() => setRForm((f) => ({ ...f, type: tp, categoryId: null }))}
+                  >
+                    <Text style={[styles.modeBtnText, { color: rForm.type === tp ? '#fff' : t.textMuted }]}>
+                      {tp.charAt(0).toUpperCase() + tp.slice(1)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Label */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>LABEL</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={rForm.label}
+                onChangeText={(v) => setRForm((f) => ({ ...f, label: v }))}
+                placeholder="e.g. Rent, Netflix, Salary"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Amount */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>AMOUNT (₹)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={rForm.amount}
+                onChangeText={(v) => setRForm((f) => ({ ...f, amount: v.replace(/[^0-9.]/g, '') }))}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Frequency */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>FREQUENCY</Text>
+              <View style={[styles.chipRow, { flexWrap: 'wrap' }]}>
+                {(['daily', 'weekly', 'monthly', 'custom'] as FreqType[]).map((freq) => (
+                  <TouchableOpacity
+                    key={freq}
+                    style={[styles.chip, { backgroundColor: rForm.frequency === freq ? Colors.primaryDim : t.surface, borderColor: rForm.frequency === freq ? Colors.primary : t.border }]}
+                    onPress={() => setRForm((f) => ({ ...f, frequency: freq }))}
+                  >
+                    <Text style={[styles.chipText, { color: rForm.frequency === freq ? Colors.primary : t.text }]}>
+                      {freq.charAt(0).toUpperCase() + freq.slice(1)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {rForm.frequency === 'custom' && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: t.textMuted }]}>EVERY N DAYS</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                    value={rForm.intervalDays}
+                    onChangeText={(v) => setRForm((f) => ({ ...f, intervalDays: v.replace(/\D/g, '') }))}
+                    keyboardType="number-pad"
+                    placeholder="30"
+                    placeholderTextColor={t.textMuted}
+                  />
+                </>
+              )}
+
+              {/* Account */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>ACCOUNT</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
+                {dbAccounts.map((acc) => (
+                  <TouchableOpacity
+                    key={acc.id}
+                    style={[styles.chip, { backgroundColor: rForm.accountId === acc.id ? Colors.primaryDim : t.surface, borderColor: rForm.accountId === acc.id ? Colors.primary : t.border }]}
+                    onPress={() => setRForm((f) => ({ ...f, accountId: acc.id }))}
+                  >
+                    <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                    <Text style={[styles.chipText, { color: rForm.accountId === acc.id ? Colors.primary : t.text }]}>{acc.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* Category */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>CATEGORY (optional)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
+                {rFormCategories.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.chip, { backgroundColor: rForm.categoryId === cat.id ? Colors.primaryDim : t.surface, borderColor: rForm.categoryId === cat.id ? Colors.primary : t.border }]}
+                    onPress={() => setRForm((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))}
+                  >
+                    <Text style={{ fontSize: 14, marginRight: 4 }}>{cat.emoji}</Text>
+                    <Text style={[styles.chipText, { color: rForm.categoryId === cat.id ? Colors.primary : t.text }]}>{cat.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* Start Date */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={rForm.startDate}
+                onChangeText={(v) => setRForm((f) => ({ ...f, startDate: v }))}
+                placeholder="DD/MM/YYYY"
+                placeholderTextColor={t.textMuted}
+                keyboardType="numbers-and-punctuation"
+              />
+
+              {/* End Date */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>END DATE (optional, DD/MM/YYYY)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={rForm.endDate}
+                onChangeText={(v) => setRForm((f) => ({ ...f, endDate: v }))}
+                placeholder="DD/MM/YYYY"
+                placeholderTextColor={t.textMuted}
+                keyboardType="numbers-and-punctuation"
+              />
+
+              {/* Active */}
+              <View style={[styles.toggleRow, { backgroundColor: t.surface, borderColor: t.border }]}>
+                <View>
+                  <Text style={[styles.toggleLabel, { color: t.text }]}>Active</Text>
+                  <Text style={[styles.toggleSub, { color: t.textMuted }]}>Paused rules won't auto-log</Text>
+                </View>
+                <Switch
+                  value={rForm.isActive}
+                  onValueChange={(v) => setRForm((f) => ({ ...f, isActive: v }))}
+                  trackColor={{ false: t.border, true: Colors.primary + '88' }}
+                  thumbColor={rForm.isActive ? Colors.primary : t.textMuted}
+                />
+              </View>
+
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ========================================================= */}
+      {/* EMI Form Modal                                             */}
+      {/* ========================================================= */}
+      <Modal visible={showEForm} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowEForm(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <SafeAreaView style={[{ flex: 1, backgroundColor: t.bg }]} edges={['top', 'bottom']}>
+            <View style={[styles.sheetHeader, { borderBottomColor: t.border }]}>
+              <TouchableOpacity onPress={() => setShowEForm(false)}>
+                <Text style={{ color: Colors.primary, fontSize: 16 }}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={[styles.sheetTitle, { color: t.text }]}>
+                {editingEId ? 'Edit EMI' : 'New EMI'}
+              </Text>
+              <TouchableOpacity onPress={saveEmi} disabled={eSaving}>
+                {eSaving ? (
+                  <ActivityIndicator color={Colors.primary} />
+                ) : (
+                  <Text style={{ color: Colors.primary, fontSize: 16, fontWeight: '700' }}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
+              {/* Label */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>LABEL</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={eForm.label}
+                onChangeText={(v) => setEForm((f) => ({ ...f, label: v }))}
+                placeholder="e.g. Car Loan, HDFC CC EMI"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Monthly amount */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>MONTHLY INSTALLMENT (₹)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={eForm.amount}
+                onChangeText={(v) => setEForm((f) => ({ ...f, amount: v.replace(/[^0-9.]/g, '') }))}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Total installments */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>TOTAL INSTALLMENTS</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={eForm.totalInstallments}
+                onChangeText={(v) => setEForm((f) => ({ ...f, totalInstallments: v.replace(/\D/g, '') }))}
+                keyboardType="number-pad"
+                placeholder="e.g. 24 for 2-year loan"
+                placeholderTextColor={t.textMuted}
+              />
+
+              {/* Total computed */}
+              {eForm.amount && eForm.totalInstallments ? (
+                <Text style={[styles.computedHint, { color: t.textMuted }]}>
+                  Total outflow:{' '}
+                  <Text style={{ color: Colors.expense, fontWeight: '600' }}>
+                    {fmt((parseFloat(eForm.amount) || 0) * (parseInt(eForm.totalInstallments, 10) || 0))}
+                  </Text>
+                  {' · '}End month:{' '}
+                  <Text style={{ color: t.text, fontWeight: '600' }}>
+                    {(() => {
+                      const sd = parseDate(eForm.startDate);
+                      if (!sd) return '—';
+                      const ed = new Date(sd);
+                      ed.setMonth(ed.getMonth() + (parseInt(eForm.totalInstallments, 10) || 0));
+                      return shortDate(ed);
+                    })()}
+                  </Text>
+                </Text>
+              ) : null}
+
+              {/* Account */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>ACCOUNT (deducted from)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
+                {dbAccounts.map((acc) => (
+                  <TouchableOpacity
+                    key={acc.id}
+                    style={[styles.chip, { backgroundColor: eForm.accountId === acc.id ? Colors.primaryDim : t.surface, borderColor: eForm.accountId === acc.id ? Colors.primary : t.border }]}
+                    onPress={() => setEForm((f) => ({ ...f, accountId: acc.id }))}
+                  >
+                    <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                    <Text style={[styles.chipText, { color: eForm.accountId === acc.id ? Colors.primary : t.text }]}>{acc.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* Category */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>CATEGORY (optional)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
+                {expenseCategories.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.chip, { backgroundColor: eForm.categoryId === cat.id ? Colors.primaryDim : t.surface, borderColor: eForm.categoryId === cat.id ? Colors.primary : t.border }]}
+                    onPress={() => setEForm((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))}
+                  >
+                    <Text style={{ fontSize: 14, marginRight: 4 }}>{cat.emoji}</Text>
+                    <Text style={[styles.chipText, { color: eForm.categoryId === cat.id ? Colors.primary : t.text }]}>{cat.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* Start Date */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                value={eForm.startDate}
+                onChangeText={(v) => setEForm((f) => ({ ...f, startDate: v }))}
+                placeholder="DD/MM/YYYY"
+                placeholderTextColor={t.textMuted}
+                keyboardType="numbers-and-punctuation"
+              />
+
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
   );
 }
 
@@ -165,23 +1015,55 @@ const styles = StyleSheet.create({
   tabBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
   tabLabel: { fontSize: 14, fontWeight: '600' },
   addBtn: { borderRadius: 14, borderWidth: 1.5, paddingVertical: 14, alignItems: 'center', marginBottom: 20 },
-  list: { borderRadius: 16, borderWidth: 1, overflow: 'hidden', marginBottom: 20 },
-  recurRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  emojiBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  recurLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
-  recurMeta: { fontSize: 12 },
-  recurAmount: { fontSize: 15, fontWeight: '600' },
+  emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center', marginBottom: 16 },
+  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
+
+  // Recurring card
+  recurCard: { borderRadius: 16, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },
+  recurTop: { flexDirection: 'row', alignItems: 'center', padding: 14 },
+  recurIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  recurLabel: { fontSize: 14, fontWeight: '600', marginBottom: 2 },
+  recurMeta: { fontSize: 12, lineHeight: 18 },
+  recurAmount: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
+  recurNextDue: { fontSize: 11 },
+  recurFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, paddingVertical: 10 },
+  recurToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  recurToggleLabel: { fontSize: 13 },
+  logNowBtn: { borderRadius: 8, borderWidth: 1.5, paddingHorizontal: 14, paddingVertical: 6 },
+  logNowText: { fontSize: 13, fontWeight: '600' },
+
+  // EMI card
   emiCard: { borderRadius: 16, borderWidth: 1, marginBottom: 14, overflow: 'hidden' },
-  emiHeader: { flexDirection: 'row', alignItems: 'center', padding: 16 },
-  emiLabel: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
-  emiBankDate: { fontSize: 12 },
-  emiMonthly: { fontSize: 15, fontWeight: '600' },
+  emiHeader: { flexDirection: 'row', alignItems: 'center', padding: 16, paddingBottom: 12 },
+  emiTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  emiLabel: { fontSize: 15, fontWeight: '600' },
+  emiMeta: { fontSize: 12 },
+  settledBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  emiMonthly: { fontSize: 14, fontWeight: '700' },
   progressBg: { height: 6, marginHorizontal: 16, borderRadius: 3, marginBottom: 14, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 3 },
   emiStats: { flexDirection: 'row', paddingHorizontal: 16, paddingBottom: 16 },
   emiStat: { flex: 1, alignItems: 'center' },
   emiStatVal: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
   emiStatLabel: { fontSize: 10 },
-  foreclosureBtn: { borderTopWidth: 1, paddingVertical: 12, alignItems: 'center' },
-  foreclosureText: { fontSize: 13 },
+  emiBtns: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, padding: 12, gap: 10 },
+  emiLogBtn: { flex: 2, borderRadius: 10, borderWidth: 1.5, paddingVertical: 10, alignItems: 'center' },
+  emiForecloseBtn: { flex: 1, borderRadius: 10, borderWidth: 1, paddingVertical: 10, alignItems: 'center' },
+
+  // Form
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  sheetTitle: { fontSize: 16, fontWeight: '700' },
+  formScroll: { padding: 20 },
+  fieldLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6, marginBottom: 8, marginTop: 16 },
+  input: { borderRadius: 12, borderWidth: 1, padding: 13, fontSize: 15 },
+  modeToggle: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 4 },
+  modeBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
+  modeBtnText: { fontSize: 14, fontWeight: '600' },
+  chipRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  chip: { flexDirection: 'row', alignItems: 'center', borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8, marginRight: 8, marginBottom: 4 },
+  chipText: { fontSize: 13, fontWeight: '500' },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 12, borderWidth: 1, padding: 14, marginTop: 8 },
+  toggleLabel: { fontSize: 15, fontWeight: '500', marginBottom: 2 },
+  toggleSub: { fontSize: 12 },
+  computedHint: { fontSize: 13, marginTop: 6, marginBottom: 4 },
 });

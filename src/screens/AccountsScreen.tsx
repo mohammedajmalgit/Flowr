@@ -167,13 +167,22 @@ export default function AccountsScreen() {
     const accountNumber = form.accountNumber.trim().replace(/\D/g, '').slice(0, 4) || null;
 
     if (editingId) {
+      // Adjust running balance by the delta in opening balance (preserve transaction history)
+      const currentAcc = accountList.find((a) => a.id === editingId);
+      const oldOpening = currentAcc?.openingBalance ?? 0;
+      const oldBalance = currentAcc?.balance ?? 0;
+      const oldIsCredit = currentAcc?.type === 'credit';
+      const oldEffective = oldIsCredit ? -oldOpening : oldOpening;
+      const newEffective = isCredit ? -openingBalance : openingBalance;
+      const adjustedBalance = oldBalance + (newEffective - oldEffective);
+
       await db
         .update(accounts)
         .set({
           name,
           type: form.type,
           openingBalance,
-          balance,
+          balance: adjustedBalance,
           icon: TYPE_ICONS[form.type],
           color: TYPE_COLORS[form.type],
           accountNumber,

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,9 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
+import type { RootStackParamList } from '../navigation/types';
 import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
@@ -100,6 +102,10 @@ type NewSplitView = 'form' | 'personPicker' | 'addPerson';
 // ---------------------------------------------------------------------------
 export default function SplitScreen() {
   const t = useTheme();
+  const route = useRoute<RouteProp<RootStackParamList, 'Split'>>();
+
+  // If navigated from AddTransaction with an existing tx, pre-fill the form
+  const fromTxParams = route.params;
 
   const [personRows, setPersonRows] = useState<PersonRow[]>([]);
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
@@ -112,6 +118,7 @@ export default function SplitScreen() {
   const [nsPickingForIndex, setNsPickingForIndex] = useState<number | null>(null);
   const [nsParticipants, setNsParticipants] = useState<Participant[]>([{ personId: '', share: '' }]);
   const [nsEqualSplit, setNsEqualSplit] = useState(true);
+  const [nsMyShare, setNsMyShare] = useState('');
   const [nsDesc, setNsDesc] = useState('');
   const [nsTotal, setNsTotal] = useState('');
   const [nsAccountId, setNsAccountId] = useState<string | null>(null);
@@ -214,7 +221,26 @@ export default function SplitScreen() {
     setPersonRows(rows.filter((r) => r.splits.length > 0));
   }, []);
 
-  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+  // Track if we already auto-opened the form for this fromTxParams navigation
+  const autoOpenedRef = useRef(false);
+
+  useFocusEffect(useCallback(() => {
+    autoOpenedRef.current = false; // reset on each focus
+    loadData().then(() => {
+      if (fromTxParams?.existingTxId && !autoOpenedRef.current) {
+        autoOpenedRef.current = true;
+        setNsParticipants([{ personId: '', share: '' }]);
+        setNsEqualSplit(true);
+        setNsMyShare('');
+        setNsDesc(fromTxParams.existingDesc ?? '');
+        setNsTotal(String(fromTxParams.existingAmount));
+        setNsAccountId(fromTxParams.existingAccountId);
+        setNsReceiptUri(null);
+        setNsView('form');
+        setShowNewSplit(true);
+      }
+    });
+  }, [loadData, fromTxParams]));
 
   const grandTotal = personRows.reduce((s, p) => s + Math.max(0, p.totalOwed), 0);
 
@@ -224,6 +250,7 @@ export default function SplitScreen() {
   function openNewSplit() {
     setNsParticipants([{ personId: '', share: '' }]);
     setNsEqualSplit(true);
+    setNsMyShare('');
     setNsDesc('');
     setNsTotal('');
     setNsReceiptUri(null);
@@ -350,9 +377,15 @@ export default function SplitScreen() {
     }
 
     if (!nsEqualSplit) {
-      const sumShares = validParticipants.reduce((s, p) => s + (parseFloat(p.share) || 0), 0);
-      if (sumShares > total + 0.5) {
-        Alert.alert('Mismatch', `Their shares (${fmtFull(sumShares)}) exceed the total (${fmtFull(total)}). Please reduce.`);
+      const sumTheirs = validParticipants.reduce((s, p) => s + (parseFloat(p.share) || 0), 0);
+      const myShareVal = parseFloat(nsMyShare) || 0;
+      const sumAll = sumTheirs + myShareVal;
+      if (myShareVal > 0 && Math.abs(sumAll - total) > 0.5) {
+        Alert.alert('Mismatch', `All shares (${fmtFull(sumAll)}) must equal the total (${fmtFull(total)}).`);
+        return;
+      }
+      if (sumTheirs > total + 0.5) {
+        Alert.alert('Mismatch', `Their shares (${fmtFull(sumTheirs)}) exceed the total (${fmtFull(total)}). Please reduce.`);
         return;
       }
     }
@@ -362,25 +395,35 @@ export default function SplitScreen() {
       const db = getDb();
       const now = new Date();
 
-      const expCats = await db.select({ id: categories.id }).from(categories).where(eq(categories.type, 'expense')).limit(1);
-      const catId = expCats[0]?.id ?? null;
+      let txId: string;
 
-      // One shared transaction for all participants
-      const txId = genId('tx');
-      await db.insert(transactions).values({
-        id: txId,
-        type: 'expense',
-        amount: total,
-        categoryId: catId,
-        accountId: nsAccountId,
-        date: now,
-        notes: nsDesc.trim() || null,
-        receiptUri: nsReceiptUri ?? null,
-        createdAt: now,
-        updatedAt: now,
-      });
+      if (fromTxParams?.existingTxId) {
+        // Transaction already exists and account already debited — just attach splits
+        txId = fromTxParams.existingTxId;
+        // Attach receipt to existing transaction if one was chosen
+        if (nsReceiptUri) {
+          await db.update(transactions).set({ receiptUri: nsReceiptUri, updatedAt: now }).where(eq(transactions.id, txId));
+        }
+      } else {
+        const expCats = await db.select({ id: categories.id }).from(categories).where(eq(categories.type, 'expense')).limit(1);
+        const catId = expCats[0]?.id ?? null;
 
-      await db.update(accounts).set({ balance: sql`balance - ${total}`, updatedAt: now }).where(eq(accounts.id, nsAccountId));
+        // Create new transaction + debit account
+        txId = genId('tx');
+        await db.insert(transactions).values({
+          id: txId,
+          type: 'expense',
+          amount: total,
+          categoryId: catId,
+          accountId: nsAccountId,
+          date: now,
+          notes: nsDesc.trim() || null,
+          receiptUri: nsReceiptUri ?? null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await db.update(accounts).set({ balance: sql`balance - ${total}`, updatedAt: now }).where(eq(accounts.id, nsAccountId));
+      }
 
       const n = validParticipants.length;
       // In equal mode: split total among (n others + you), so each gets total/(n+1)
@@ -388,7 +431,10 @@ export default function SplitScreen() {
       const totalTheirShares = nsEqualSplit
         ? equalEachShare * n
         : validParticipants.reduce((s, p) => s + (parseFloat(p.share) || 0), 0);
-      const yourTotalShare = Math.round((total - totalTheirShares) * 100) / 100;
+      // In custom mode, use explicitly entered my share if provided; else compute as remainder
+      const yourTotalShare = nsEqualSplit
+        ? Math.round((total - equalEachShare * n) * 100) / 100
+        : (parseFloat(nsMyShare) > 0 ? parseFloat(nsMyShare) : Math.round((total - totalTheirShares) * 100) / 100);
 
       for (const p of validParticipants) {
         const theirShare = nsEqualSplit
@@ -927,7 +973,26 @@ export default function SplitScreen() {
                   );
                 })}
 
-                {/* Equal split summary */}
+                {/* "You" row — always shown, editable in custom mode */}
+                <View style={[styles.participantRow, { backgroundColor: t.surface, borderColor: Colors.primary + '55' }]}>
+                  <View style={styles.participantPersonBtn}>
+                    <View style={[styles.avatarSmall, { backgroundColor: Colors.primary + '33', marginRight: 8 }]}>
+                      <Text style={[styles.avatarSmallText, { color: Colors.primary }]}>ME</Text>
+                    </View>
+                    <Text style={[styles.participantName, { color: t.text, fontWeight: '600' }]}>You</Text>
+                  </View>
+                  <TextInput
+                    style={[styles.shareInput, { backgroundColor: t.card, color: nsEqualSplit ? t.textMuted : t.text, borderColor: t.border }]}
+                    value={nsEqualSplit ? (nsYourShare > 0 ? nsYourShare.toFixed(2) : '') : nsMyShare}
+                    onChangeText={(v) => { if (!nsEqualSplit) setNsMyShare(v.replace(/[^0-9.]/g, '')); }}
+                    keyboardType="decimal-pad"
+                    placeholder={nsEqualSplit && nsYourShare > 0 ? nsYourShare.toFixed(0) : '0'}
+                    placeholderTextColor={t.textMuted}
+                    editable={!nsEqualSplit}
+                  />
+                </View>
+
+                {/* Split summary hint */}
                 {nsTotal_n > 0 && nValidParticipants > 0 && (
                   <View style={[styles.equalSplitHint, { backgroundColor: t.surface }]}>
                     {nsEqualSplit ? (
@@ -935,18 +1000,13 @@ export default function SplitScreen() {
                         Split equally among {nValidParticipants + 1} people (you + {nValidParticipants}).{'\n'}
                         Each person owes you{' '}
                         <Text style={{ color: Colors.income, fontWeight: '700' }}>{fmtFull(nsEachShare)}</Text>
-                        {'  ·  '}Your share:{' '}
-                        <Text style={{ color: t.text, fontWeight: '600' }}>{fmtFull(nsYourShare)}</Text>
                       </Text>
                     ) : (
                       <Text style={[styles.equalSplitHintText, { color: t.textMuted }]}>
                         Their total:{' '}
                         <Text style={{ color: Colors.income, fontWeight: '700' }}>{fmtFull(nsCustomSumTheirs)}</Text>
-                        {'  ·  '}Your share:{' '}
-                        <Text style={{ color: nsYourShare < 0 ? Colors.expense : t.text, fontWeight: '600' }}>
-                          {fmtFull(nsYourShare)}
-                        </Text>
-                        {nsYourShare < 0 ? '  ⚠ over total' : ''}
+                        {'  ·  '}All shares must sum to{' '}
+                        <Text style={{ color: t.text, fontWeight: '600' }}>{fmtFull(nsTotal_n)}</Text>
                       </Text>
                     )}
                   </View>

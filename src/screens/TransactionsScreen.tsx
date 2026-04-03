@@ -15,7 +15,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { accounts, transactions, categories } from '../db/schema';
+import { accounts, transactions, categories, splits, payments } from '../db/schema';
 import { eq, and, gte, lte, desc } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { TabParamList } from '../navigation/types';
@@ -272,6 +272,12 @@ export default function TransactionsScreen() {
             await db.update(accounts).set({ balance: sql`balance + ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
             await db.update(accounts).set({ balance: sql`balance - ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.toAccountId));
           }
+          // Cascade: delete payments → splits → transaction (FK order)
+          const txSplits = await db.select({ id: splits.id }).from(splits).where(eq(splits.transactionId, tx.id));
+          for (const s of txSplits) {
+            await db.delete(payments).where(eq(payments.splitId, s.id));
+          }
+          await db.delete(splits).where(eq(splits.transactionId, tx.id));
           await db.delete(transactions).where(eq(transactions.id, tx.id));
           loadData();
         },

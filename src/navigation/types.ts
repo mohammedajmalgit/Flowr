@@ -22,10 +22,17 @@ export type TabParamList = {
   More: undefined;
 };
 
+export type SplitFromTxParams = {
+  existingTxId: string;
+  existingAmount: number;
+  existingAccountId: string;
+  existingDesc: string | null;
+};
+
 export type RootStackParamList = {
   MainTabs: undefined;
   Budget: undefined;
-  Split: undefined;
+  Split: SplitFromTxParams | undefined;
   Custody: undefined;
   Forecast: undefined;
   Recurring: undefined;
