@@ -57,6 +57,8 @@ export const transactions = sqliteTable('transactions', {
   tags: text('tags'),
   receiptUri: text('receipt_uri'),
   recurringId: text('recurring_id').references(() => recurring.id),
+  // set when this transaction was created as part of a custody receipt/return
+  custodyPersonId: text('custody_person_id').references(() => people.id),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });
@@ -99,6 +101,7 @@ export const emis = sqliteTable('emis', {
     .notNull()
     .references(() => accounts.id),
   categoryId: text('category_id').references(() => categories.id),
+  debitDay: integer('debit_day'), // day-of-month the EMI is typically debited
   isSettled: integer('is_settled', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });

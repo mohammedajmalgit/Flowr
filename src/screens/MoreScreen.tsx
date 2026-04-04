@@ -10,7 +10,13 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Trash2, ChevronRight } from 'lucide-react-native';
+import {
+  Trash2, ChevronRight, Target, Tag, Users, TrendingUp, RefreshCw, BarChart2,
+  Settings, Check, Minus, Landmark, ArrowLeftRight, Clock, Scale,
+  type LucideProps,
+} from 'lucide-react-native';
+
+type IconComp = React.ComponentType<LucideProps>;
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -28,31 +34,31 @@ const MENU_ITEMS: {
   id: keyof RootStackParamList | null;
   label: string;
   desc: string;
-  emoji: string;
+  Icon: IconComp;
   color: string;
 }[] = [
-  { id: 'Budget', label: 'Budgets', desc: 'Set category limits', emoji: '🎯', color: '#818CF8' },
-  { id: 'Categories', label: 'Categories', desc: 'Manage income & expense', emoji: '🏷️', color: '#34D399' },
-  { id: 'Custody', label: 'Custody', desc: 'Track money held for others', emoji: '🤲', color: '#34D399' },
-  { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', emoji: '🤝', color: '#60A5FA' },
-  { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', emoji: '📈', color: '#FBBF24' },
-  { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', emoji: '🔁', color: '#F87171' },
-  { id: 'Reports', label: 'Reports & Export', desc: 'PDF, CSV exports', emoji: '📊', color: '#A78BFA' },
-  { id: null, label: 'Settings', desc: 'Preferences & security', emoji: '⚙️', color: '#8A8AA0' },
+  { id: 'Budget', label: 'Budgets', desc: 'Set category limits', Icon: Target, color: '#818CF8' },
+  { id: 'Categories', label: 'Categories', desc: 'Manage income & expense', Icon: Tag, color: '#34D399' },
+  { id: 'Custody', label: 'Custody', desc: 'Track money held for others', Icon: Users, color: '#34D399' },
+  { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', Icon: Scale, color: '#60A5FA' },
+  { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', Icon: TrendingUp, color: '#FBBF24' },
+  { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', Icon: RefreshCw, color: '#F87171' },
+  { id: 'Reports', label: 'Reports & Export', desc: 'PDF, CSV exports', Icon: BarChart2, color: '#A78BFA' },
+  { id: null, label: 'Settings', desc: 'Preferences & security', Icon: Settings, color: '#8A8AA0' },
 ];
 
 type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody' | 'budgets';
 
-const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; emoji: string }[] = [
-  { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', emoji: '💸' },
-  { key: 'accounts', label: 'Accounts', desc: 'Bank, wallet & card accounts', emoji: '🏦' },
-  { key: 'categories', label: 'Categories', desc: 'Income & expense categories', emoji: '🏷️' },
-  { key: 'emis', label: 'EMIs', desc: 'Active loan installments', emoji: '📋' },
-  { key: 'splits', label: 'Splits & Payments', desc: 'Shared expense records', emoji: '🤝' },
-  { key: 'custody', label: 'Custody', desc: 'Money held on behalf of others', emoji: '🤲' },
-  { key: 'people', label: 'People', desc: 'Contacts used for splits & custody', emoji: '👥' },
-  { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', emoji: '🔁' },
-  { key: 'budgets', label: 'Budgets', desc: 'Category spending limits', emoji: '🎯' },
+const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; Icon: IconComp }[] = [
+  { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', Icon: ArrowLeftRight },
+  { key: 'accounts', label: 'Accounts', desc: 'Bank, wallet & card accounts', Icon: Landmark },
+  { key: 'categories', label: 'Categories', desc: 'Income & expense categories', Icon: Tag },
+  { key: 'emis', label: 'EMIs', desc: 'Active loan installments', Icon: Clock },
+  { key: 'splits', label: 'Splits & Payments', desc: 'Shared expense records', Icon: Scale },
+  { key: 'custody', label: 'Custody', desc: 'Money held on behalf of others', Icon: Users },
+  { key: 'people', label: 'People', desc: 'Contacts used for splits & custody', Icon: Users },
+  { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', Icon: RefreshCw },
+  { key: 'budgets', label: 'Budgets', desc: 'Category spending limits', Icon: Target },
 ];
 
 export default function MoreScreen() {
@@ -234,7 +240,7 @@ export default function MoreScreen() {
               activeOpacity={0.7}
             >
               <View style={[styles.menuIcon, { backgroundColor: item.color + '22' }]}>
-                <Text style={{ fontSize: 24 }}>{item.emoji}</Text>
+                <item.Icon color={item.color} size={24} strokeWidth={2} />
               </View>
               <Text style={[styles.menuLabel, { color: t.text }]}>{item.label}</Text>
               <Text style={[styles.menuDesc, { color: t.textMuted }]}>{item.desc}</Text>
@@ -294,10 +300,10 @@ export default function MoreScreen() {
                 selected.size === CLEARABLE_TABLES.length && { backgroundColor: '#FF3B30' },
               ]}>
                 {selected.size === CLEARABLE_TABLES.length && (
-                  <Text style={styles.checkmark}>✓</Text>
+                  <Check color="#fff" size={13} strokeWidth={3} />
                 )}
                 {selected.size > 0 && selected.size < CLEARABLE_TABLES.length && (
-                  <Text style={[styles.checkmark, { color: '#FF3B30' }]}>–</Text>
+                  <Minus color="#FF3B30" size={13} strokeWidth={3} />
                 )}
               </View>
               <Text style={[styles.selectAllLabel, { color: t.text }]}>
@@ -320,9 +326,9 @@ export default function MoreScreen() {
                       { borderColor: isChecked ? '#FF3B30' : t.border },
                       isChecked && { backgroundColor: '#FF3B30' },
                     ]}>
-                      {isChecked && <Text style={styles.checkmark}>✓</Text>}
+                      {isChecked && <Check color="#fff" size={13} strokeWidth={3} />}
                     </View>
-                    <Text style={styles.tableEmoji}>{item.emoji}</Text>
+                    <item.Icon color={t.textMuted} size={20} strokeWidth={2} style={{ width: 28 }} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.tableLabel, { color: t.text }]}>{item.label}</Text>
                       <Text style={[styles.tableDesc, { color: t.textMuted }]}>{item.desc}</Text>
@@ -453,7 +459,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
-  tableEmoji: { fontSize: 20, width: 28, textAlign: 'center' },
   tableLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   tableDesc: { fontSize: 12 },
   checkbox: {
@@ -464,7 +469,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkmark: { color: '#fff', fontSize: 12, fontWeight: '700' },
   modalActions: {
     flexDirection: 'row',
     gap: 12,

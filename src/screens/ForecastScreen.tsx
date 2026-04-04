@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { TrendingUp, TrendingDown, FileText } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { recurring, emis, accounts } from '../db/schema';
@@ -281,7 +282,10 @@ export default function ForecastScreen() {
               key={r.id}
               style={[styles.committedRow, i < activeRecurring.length + activeEmis.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
             >
-              <Text style={{ fontSize: 16, marginRight: 10 }}>{r.type === 'income' ? '💰' : '💸'}</Text>
+              {r.type === 'income'
+                ? <TrendingUp color={Colors.income} size={16} style={{ marginRight: 10 }} />
+                : <TrendingDown color={Colors.expense} size={16} style={{ marginRight: 10 }} />
+              }
               <Text style={[styles.committedLabel, { color: t.text, flex: 1 }]}>{r.label}</Text>
               <Text style={[styles.committedAmount, { color: r.type === 'income' ? Colors.income : Colors.expense }]}>
                 {r.type === 'income' ? '+' : '−'}{fmt(r.amount)}/mo
@@ -295,7 +299,7 @@ export default function ForecastScreen() {
                 key={e.id}
                 style={[styles.committedRow, i < activeEmis.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
               >
-                <Text style={{ fontSize: 16, marginRight: 10 }}>📋</Text>
+                <FileText color={Colors.expense} size={16} style={{ marginRight: 10 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.committedLabel, { color: t.text }]}>{e.label}</Text>
                   <Text style={[styles.committedSub, { color: t.textMuted }]}>{remaining} installments left</Text>

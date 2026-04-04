@@ -8,7 +8,8 @@ import {
   StatusBar,
   ActivityIndicator,
 } from 'react-native';
-import { TrendingUp, TrendingDown, ArrowLeftRight, ChevronUp, ChevronDown, Target } from 'lucide-react-native';
+import { TrendingUp, TrendingDown, ArrowLeftRight, ChevronUp, ChevronDown, Target, CircleDollarSign } from 'lucide-react-native';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -438,7 +439,7 @@ export default function DashboardScreen() {
                     onPress={() => navigation.navigate('Budget')}
                   >
                     <View style={styles.budgetAlertRow}>
-                      <Text style={{ fontSize: 18, marginRight: 10 }}>{b.catEmoji}</Text>
+                      <CategoryIcon name={b.catEmoji} size={18} color={Colors.primary} style={{ marginRight: 10 }} />
                       <View style={{ flex: 1 }}>
                         <View style={styles.budgetAlertTitleRow}>
                           <Text style={[styles.budgetAlertName, { color: t.text }]}>{b.catName}</Text>
@@ -473,7 +474,7 @@ export default function DashboardScreen() {
                     style={[styles.catRow, i < catBreakdown.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
                   >
                     <View style={[styles.catDot, { backgroundColor: cat.color }]} />
-                    <Text style={{ fontSize: 16, marginRight: 8 }}>{cat.emoji}</Text>
+                    <CategoryIcon name={cat.emoji} size={16} color={cat.color} style={{ marginRight: 8 }} />
                     <Text style={[styles.catLabel, { color: t.text, flex: 1 }]}>{cat.label}</Text>
                     <View style={[styles.catBarBg, { backgroundColor: t.surface }]}>
                       <View style={[styles.catBarFill, { width: `${cat.pct}%`, backgroundColor: cat.color }]} />
@@ -493,7 +494,7 @@ export default function DashboardScreen() {
 
           {recentTx.length === 0 ? (
             <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-              <Text style={{ fontSize: 32, marginBottom: 8 }}>💸</Text>
+              <CircleDollarSign color={t.textMuted} size={32} style={{ marginBottom: 8 }} />
               <Text style={[styles.emptyText, { color: t.textMuted }]}>
                 No transactions yet.{'\n'}Add one to get started.
               </Text>
@@ -509,7 +510,7 @@ export default function DashboardScreen() {
                     {tx.type === 'transfer' ? (
                       <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
                     ) : (
-                      <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? '💰'}</Text>
+                      <CategoryIcon name={tx.catEmoji ?? 'circle-dollar-sign'} size={18} color={Colors.primary} />
                     )}
                   </View>
                   <View style={styles.txInfo}>

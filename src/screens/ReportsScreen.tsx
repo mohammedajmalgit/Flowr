@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { CategoryIcon } from '../components/CategoryIcon';
+import { BarChart2 } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { transactions, categories } from '../db/schema';
@@ -209,7 +211,7 @@ export default function ReportsScreen() {
 
           {displaySummaries.length === 0 ? (
             <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-              <Text style={{ fontSize: 32, marginBottom: 10 }}>📊</Text>
+              <BarChart2 color={t.textMuted} size={32} style={{ marginBottom: 10 }} />
               <Text style={[styles.emptyText, { color: t.textMuted }]}>
                 No transaction data yet.{'\n'}Add some transactions to see your report.
               </Text>
@@ -279,7 +281,7 @@ export default function ReportsScreen() {
                       i < topCategories.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
                     ]}
                   >
-                    <Text style={{ fontSize: 20, marginRight: 12 }}>{cat.emoji}</Text>
+                    <CategoryIcon name={cat.emoji} size={20} color={Colors.primary} style={{ marginRight: 12 }} />
                     <View style={{ flex: 1 }}>
                       <View style={styles.catLabelRow}>
                         <Text style={[styles.catLabel, { color: t.text }]}>{cat.name}</Text>

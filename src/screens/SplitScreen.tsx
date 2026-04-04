@@ -15,7 +15,7 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Check, X } from 'lucide-react-native';
+import { Check, X, Users, Plus } from 'lucide-react-native';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation/types';
@@ -636,7 +636,8 @@ export default function SplitScreen() {
           style={[styles.peopleBtn, { backgroundColor: t.card, borderColor: t.border }]}
           onPress={openPeopleMgmt}
         >
-          <Text style={{ fontSize: 14, color: t.textMuted }}>👥 People</Text>
+          <Users color={t.textMuted} size={14} style={{ marginRight: 4 }} />
+          <Text style={{ fontSize: 14, color: t.textMuted }}>People</Text>
         </TouchableOpacity>
       </View>
 
@@ -654,12 +655,13 @@ export default function SplitScreen() {
           style={[styles.newSplitBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
           onPress={openNewSplit}
         >
-          <Text style={[styles.newSplitBtnText, { color: Colors.primary }]}>+ New Split</Text>
+          <Plus color={Colors.primary} size={16} style={{ marginRight: 6 }} />
+          <Text style={[styles.newSplitBtnText, { color: Colors.primary }]}>New Split</Text>
         </TouchableOpacity>
 
         {personRows.length === 0 && (
           <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={{ fontSize: 36, marginBottom: 12 }}>🤝</Text>
+            <Users color={t.textMuted} size={36} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: t.textMuted, textAlign: 'center' }]}>
               No splits yet.{'\n'}Tap "+ New Split" to record a shared expense.
             </Text>

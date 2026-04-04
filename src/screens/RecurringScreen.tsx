@@ -14,6 +14,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { DatePickerField } from '../components/DatePickerField';
+import { CategoryIcon } from '../components/CategoryIcon';
+import { RefreshCw, FileText, ChevronUp, ChevronDown } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -124,6 +126,7 @@ type EForm = {
   accountId: string | null;
   categoryId: string | null;
   startDate: Date;
+  debitDay: string;
 };
 
 function emptyEForm(): EForm {
@@ -134,8 +137,11 @@ function emptyEForm(): EForm {
     accountId: null,
     categoryId: null,
     startDate: new Date(),
+    debitDay: '',
   };
 }
+
+type EmiTab = 'Ongoing' | 'Past';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -156,12 +162,14 @@ export default function RecurringScreen() {
   const [editingRId, setEditingRId] = useState<string | null>(null);
   const [rForm, setRForm] = useState<RForm>(emptyRForm());
   const [rSaving, setRSaving] = useState(false);
+  const [expandedRecurringId, setExpandedRecurringId] = useState<string | null>(null);
 
-  // EMI form
+  // EMI form + tabs
   const [showEForm, setShowEForm] = useState(false);
   const [editingEId, setEditingEId] = useState<string | null>(null);
   const [eForm, setEForm] = useState<EForm>(emptyEForm());
   const [eSaving, setESaving] = useState(false);
+  const [emiTab, setEmiTab] = useState<EmiTab>('Ongoing');
 
   // ---------------------------------------------------------------------------
   // Load
@@ -259,6 +267,58 @@ export default function RecurringScreen() {
               loadData();
             } catch (e: any) {
               Alert.alert('Error', e?.message ?? 'Failed to log transaction. Please try again.');
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Log all due rules
+  // ---------------------------------------------------------------------------
+  async function handleLogAll() {
+    const dueRules = recurringList.filter((r) => r.isActive && isDueToday(new Date(r.nextDue)));
+    if (dueRules.length === 0) return;
+
+    Alert.alert(
+      'Log All Due',
+      `Log ${dueRules.length} due rule${dueRules.length > 1 ? 's' : ''} now?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Log All',
+          onPress: async () => {
+            try {
+              const db = getDb();
+              const now = new Date();
+              for (const rule of dueRules) {
+                const txId = genId('tx');
+                await db.insert(transactions).values({
+                  id: txId,
+                  type: rule.type,
+                  amount: rule.amount,
+                  categoryId: rule.categoryId ?? null,
+                  accountId: rule.accountId,
+                  date: now,
+                  notes: rule.label,
+                  recurringId: rule.id,
+                  createdAt: now,
+                  updatedAt: now,
+                });
+                const balanceDelta = rule.type === 'income' ? rule.amount : -rule.amount;
+                await db.update(accounts)
+                  .set({ balance: sql`balance + ${balanceDelta}`, updatedAt: now })
+                  .where(eq(accounts.id, rule.accountId));
+                const newNextDue = computeNextDue(rule.nextDue, rule.frequency as FreqType, rule.intervalDays);
+                const willExpire = rule.endDate && newNextDue > new Date(rule.endDate);
+                await db.update(recurring)
+                  .set({ nextDue: newNextDue, isActive: willExpire ? false : rule.isActive })
+                  .where(eq(recurring.id, rule.id));
+              }
+              loadData();
+            } catch (e: any) {
+              Alert.alert('Error', e?.message ?? 'Failed to log transactions.');
             }
           },
         },
@@ -449,11 +509,12 @@ export default function RecurringScreen() {
     const endDate = new Date(startDate);
     endDate.setMonth(endDate.getMonth() + totalInstallments);
 
+    const debitDay = parseInt(eForm.debitDay, 10) || null;
+
     setESaving(true);
     try {
       const db = getDb();
       if (editingEId) {
-        const existing = emiList.find((e) => e.id === editingEId);
         await db.update(emis).set({
           label,
           amount,
@@ -462,6 +523,7 @@ export default function RecurringScreen() {
           categoryId: eForm.categoryId,
           startDate,
           endDate,
+          debitDay,
         }).where(eq(emis.id, editingEId));
       } else {
         await db.insert(emis).values({
@@ -474,6 +536,7 @@ export default function RecurringScreen() {
           categoryId: eForm.categoryId,
           startDate,
           endDate,
+          debitDay,
           isSettled: false,
           createdAt: new Date(),
         });
@@ -547,9 +610,23 @@ export default function RecurringScreen() {
         {/* ---- Recurring Tab ---- */}
         {activeTab === 'Recurring' && (
           <>
+            {/* Log All banner */}
+            {dueRecurringCount > 0 && (
+              <TouchableOpacity
+                style={[styles.logAllBanner, { backgroundColor: Colors.warning + '22', borderColor: Colors.warning }]}
+                onPress={handleLogAll}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.logAllText, { color: Colors.warning }]}>
+                  {dueRecurringCount} rule{dueRecurringCount > 1 ? 's' : ''} due today
+                </Text>
+                <Text style={[styles.logAllBtn, { color: Colors.warning }]}>Log All →</Text>
+              </TouchableOpacity>
+            )}
+
             {recurringList.length === 0 && (
               <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-                <Text style={{ fontSize: 36, marginBottom: 10 }}>🔁</Text>
+                <RefreshCw color={t.textMuted} size={36} style={{ marginBottom: 10 }} />
                 <Text style={[styles.emptyText, { color: t.textMuted }]}>
                   No recurring rules yet.{'\n'}Add salary, subscriptions, or regular bills.
                 </Text>
@@ -559,10 +636,12 @@ export default function RecurringScreen() {
               const acc = accountMap[rule.accountId];
               const cat = rule.categoryId ? categoryMap[rule.categoryId] : null;
               const due = isDueToday(new Date(rule.nextDue));
+              const isExpanded = expandedRecurringId === rule.id;
               return (
                 <TouchableOpacity
                   key={rule.id}
                   style={[styles.recurCard, { backgroundColor: t.card, borderColor: due && rule.isActive ? Colors.warning : t.border }]}
+                  onPress={() => setExpandedRecurringId(isExpanded ? null : rule.id)}
                   onLongPress={() => {
                     Alert.alert(rule.label, 'What do you want to do?', [
                       { text: 'Edit', onPress: () => {
@@ -585,15 +664,16 @@ export default function RecurringScreen() {
                       { text: 'Cancel', style: 'cancel' },
                     ]);
                   }}
+                  activeOpacity={0.7}
                 >
                   <View style={styles.recurTop}>
                     <View style={[styles.recurIcon, { backgroundColor: rule.type === 'income' ? '#34D39922' : '#F8717122' }]}>
-                      <Text style={{ fontSize: 18 }}>{cat?.emoji ?? (rule.type === 'income' ? '💰' : '💸')}</Text>
+                      <CategoryIcon name={cat?.emoji ?? 'circle-dollar-sign'} size={18} color={rule.type === 'income' ? Colors.income : Colors.expense} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.recurLabel, { color: t.text }]}>{rule.label}</Text>
                       <Text style={[styles.recurMeta, { color: t.textMuted }]}>
-                        {freqLabel(rule)} · {acc?.icon ?? ''} {acc?.name ?? '—'}
+                        {freqLabel(rule)} · {acc?.name ?? '—'}
                         {cat ? ` · ${cat.name}` : ''}
                       </Text>
                     </View>
@@ -602,33 +682,39 @@ export default function RecurringScreen() {
                         {rule.type === 'income' ? '+' : '−'}{fmt(rule.amount)}
                       </Text>
                       <Text style={[styles.recurNextDue, { color: due ? Colors.warning : t.textMuted }]}>
-                        {due ? '⚡ Due' : `Next: ${shortDate(new Date(rule.nextDue))}`}
+                        {due ? '● Due' : `Next: ${shortDate(new Date(rule.nextDue))}`}
                       </Text>
                     </View>
+                    {isExpanded
+                      ? <ChevronUp color={t.textMuted} size={16} style={{ marginLeft: 8 }} />
+                      : <ChevronDown color={t.textMuted} size={16} style={{ marginLeft: 8 }} />
+                    }
                   </View>
 
-                  <View style={[styles.recurFooter, { borderTopColor: t.border }]}>
-                    <View style={styles.recurToggleRow}>
-                      <Text style={[styles.recurToggleLabel, { color: t.textMuted }]}>
-                        {rule.isActive ? 'Active' : 'Paused'}
-                      </Text>
-                      <Switch
-                        value={rule.isActive}
-                        onValueChange={() => handleToggleActive(rule)}
-                        trackColor={{ false: t.border, true: Colors.primary + '88' }}
-                        thumbColor={rule.isActive ? Colors.primary : t.textMuted}
-                        style={{ transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }}
-                      />
+                  {isExpanded && (
+                    <View style={[styles.recurFooter, { borderTopColor: t.border }]}>
+                      <View style={styles.recurToggleRow}>
+                        <Text style={[styles.recurToggleLabel, { color: t.textMuted }]}>
+                          {rule.isActive ? 'Active' : 'Paused'}
+                        </Text>
+                        <Switch
+                          value={rule.isActive}
+                          onValueChange={() => handleToggleActive(rule)}
+                          trackColor={{ false: t.border, true: Colors.primary + '88' }}
+                          thumbColor={rule.isActive ? Colors.primary : t.textMuted}
+                          style={{ transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }] }}
+                        />
+                      </View>
+                      {rule.isActive && (
+                        <TouchableOpacity
+                          style={[styles.logNowBtn, { backgroundColor: due ? Colors.warning + '22' : Colors.primaryDim, borderColor: due ? Colors.warning : Colors.primary }]}
+                          onPress={() => handleLogNow(rule)}
+                        >
+                          <Text style={[styles.logNowText, { color: due ? Colors.warning : Colors.primary }]}>Log Now</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
-                    {rule.isActive && (
-                      <TouchableOpacity
-                        style={[styles.logNowBtn, { backgroundColor: due ? Colors.warning + '22' : Colors.primaryDim, borderColor: due ? Colors.warning : Colors.primary }]}
-                        onPress={() => handleLogNow(rule)}
-                      >
-                        <Text style={[styles.logNowText, { color: due ? Colors.warning : Colors.primary }]}>Log Now</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
+                  )}
                 </TouchableOpacity>
               );
             })}
@@ -638,15 +724,29 @@ export default function RecurringScreen() {
         {/* ---- EMI Tab ---- */}
         {activeTab === 'EMIs' && (
           <>
-            {emiList.length === 0 && (
+            {/* Ongoing / Past sub-tabs */}
+            <View style={[styles.emiSubTabRow, { backgroundColor: t.surface }]}>
+              {(['Ongoing', 'Past'] as EmiTab[]).map((tab) => (
+                <TouchableOpacity
+                  key={tab}
+                  style={[styles.emiSubTab, emiTab === tab && { backgroundColor: t.card }]}
+                  onPress={() => setEmiTab(tab)}
+                >
+                  <Text style={[styles.emiSubTabLabel, { color: emiTab === tab ? t.text : t.textMuted }]}>{tab}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {emiList.filter((e) => emiTab === 'Ongoing' ? !e.isSettled : e.isSettled).length === 0 && (
               <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-                <Text style={{ fontSize: 36, marginBottom: 10 }}>📋</Text>
+                <FileText color={t.textMuted} size={36} style={{ marginBottom: 10 }} />
                 <Text style={[styles.emptyText, { color: t.textMuted }]}>
-                  No EMIs yet.{'\n'}Track loans, credit card EMIs, and installments.
+                  {emiTab === 'Ongoing' ? 'No active EMIs.' : 'No past/settled EMIs.'}{'\n'}
+                  {emiTab === 'Ongoing' ? 'Track loans, credit card EMIs, and installments.' : ''}
                 </Text>
               </View>
             )}
-            {emiList.map((emi) => {
+            {emiList.filter((e) => emiTab === 'Ongoing' ? !e.isSettled : e.isSettled).map((emi) => {
               const remaining = emi.totalInstallments - emi.paidInstallments;
               const pct = (emi.paidInstallments / emi.totalInstallments) * 100;
               const totalPaid = emi.paidInstallments * emi.amount;
@@ -668,6 +768,7 @@ export default function RecurringScreen() {
                           accountId: emi.accountId,
                           categoryId: emi.categoryId ?? null,
                           startDate: new Date(emi.startDate),
+                          debitDay: emi.debitDay != null ? String(emi.debitDay) : '',
                         });
                         setShowEForm(true);
                       }},
@@ -678,7 +779,7 @@ export default function RecurringScreen() {
                 >
                   <View style={styles.emiHeader}>
                     <View style={[styles.recurIcon, { backgroundColor: '#F8717122' }]}>
-                      <Text style={{ fontSize: 18 }}>{cat?.emoji ?? '📋'}</Text>
+                      <CategoryIcon name={cat?.emoji ?? 'file-text'} size={18} color={Colors.expense} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <View style={styles.emiTitleRow}>
@@ -690,7 +791,7 @@ export default function RecurringScreen() {
                         )}
                       </View>
                       <Text style={[styles.emiMeta, { color: t.textMuted }]}>
-                        {acc?.icon ?? ''} {acc?.name ?? '—'}
+                        {acc?.name ?? '—'}
                         {' · '}{shortDate(new Date(emi.startDate))} – {shortDate(new Date(emi.endDate))}
                       </Text>
                     </View>
@@ -846,7 +947,7 @@ export default function RecurringScreen() {
                     style={[styles.chip, { backgroundColor: rForm.accountId === acc.id ? Colors.primaryDim : t.surface, borderColor: rForm.accountId === acc.id ? Colors.primary : t.border }]}
                     onPress={() => setRForm((f) => ({ ...f, accountId: acc.id }))}
                   >
-                    <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                    <CategoryIcon name={acc.icon} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
                     <Text style={[styles.chipText, { color: rForm.accountId === acc.id ? Colors.primary : t.text }]}>{acc.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -861,7 +962,7 @@ export default function RecurringScreen() {
                     style={[styles.chip, { backgroundColor: rForm.categoryId === cat.id ? Colors.primaryDim : t.surface, borderColor: rForm.categoryId === cat.id ? Colors.primary : t.border }]}
                     onPress={() => setRForm((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))}
                   >
-                    <Text style={{ fontSize: 14, marginRight: 4 }}>{cat.emoji}</Text>
+                    <CategoryIcon name={cat.emoji} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
                     <Text style={[styles.chipText, { color: rForm.categoryId === cat.id ? Colors.primary : t.text }]}>{cat.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -986,7 +1087,7 @@ export default function RecurringScreen() {
                     style={[styles.chip, { backgroundColor: eForm.accountId === acc.id ? Colors.primaryDim : t.surface, borderColor: eForm.accountId === acc.id ? Colors.primary : t.border }]}
                     onPress={() => setEForm((f) => ({ ...f, accountId: acc.id }))}
                   >
-                    <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                    <CategoryIcon name={acc.icon} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
                     <Text style={[styles.chipText, { color: eForm.accountId === acc.id ? Colors.primary : t.text }]}>{acc.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -1001,7 +1102,7 @@ export default function RecurringScreen() {
                     style={[styles.chip, { backgroundColor: eForm.categoryId === cat.id ? Colors.primaryDim : t.surface, borderColor: eForm.categoryId === cat.id ? Colors.primary : t.border }]}
                     onPress={() => setEForm((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))}
                   >
-                    <Text style={{ fontSize: 14, marginRight: 4 }}>{cat.emoji}</Text>
+                    <CategoryIcon name={cat.emoji} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
                     <Text style={[styles.chipText, { color: eForm.categoryId === cat.id ? Colors.primary : t.text }]}>{cat.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -1012,6 +1113,18 @@ export default function RecurringScreen() {
               <DatePickerField
                 value={eForm.startDate}
                 onChange={(d) => setEForm((f) => ({ ...f, startDate: d ?? new Date() }))}
+              />
+
+              {/* Debit Day */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>DEBIT DAY (optional, 1–31)</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: t.card, color: t.text, borderColor: t.border }]}
+                value={eForm.debitDay}
+                onChangeText={(v) => setEForm((f) => ({ ...f, debitDay: v.replace(/\D/g, '').slice(0, 2) }))}
+                placeholder="e.g. 5"
+                placeholderTextColor={t.textMuted}
+                keyboardType="number-pad"
+                maxLength={2}
               />
 
               <View style={{ height: 40 }} />
@@ -1031,6 +1144,16 @@ const styles = StyleSheet.create({
   addBtn: { borderRadius: 14, borderWidth: 1.5, paddingVertical: 14, alignItems: 'center', marginBottom: 20 },
   emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center', marginBottom: 16 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
+
+  // Log All banner
+  logAllBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 12, borderWidth: 1.5, padding: 12, marginBottom: 16 },
+  logAllText: { fontSize: 13, fontWeight: '600' },
+  logAllBtn: { fontSize: 13, fontWeight: '700' },
+
+  // EMI sub-tabs
+  emiSubTabRow: { flexDirection: 'row', borderRadius: 10, padding: 3, marginBottom: 14 },
+  emiSubTab: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  emiSubTabLabel: { fontSize: 13, fontWeight: '600' },
 
   // Recurring card
   recurCard: { borderRadius: 16, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },

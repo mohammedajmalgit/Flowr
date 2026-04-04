@@ -13,7 +13,8 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Plus, EyeOff } from 'lucide-react-native';
+import { Plus, EyeOff, Landmark, ArrowLeftRight, ChevronUp, ChevronDown } from 'lucide-react-native';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -33,10 +34,10 @@ const TYPE_COLORS: Record<AccountType, string> = {
 };
 
 const TYPE_ICONS: Record<AccountType, string> = {
-  savings: '🏦',
-  cash: '💵',
-  wallet: '📱',
-  credit: '💳',
+  savings: 'landmark',
+  cash: 'banknote',
+  wallet: 'smartphone',
+  credit: 'credit-card',
 };
 
 function fmt(n: number): string {
@@ -311,7 +312,7 @@ export default function AccountsScreen() {
 
         {accountList.length === 0 && (
           <View style={styles.empty}>
-            <Text style={{ fontSize: 40, marginBottom: 12 }}>🏦</Text>
+            <Landmark color={t.textMuted} size={40} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No accounts yet.{'\n'}Tap + to add one.
             </Text>
@@ -369,7 +370,7 @@ export default function AccountsScreen() {
               {/* Top row */}
               <View style={styles.accountCardRow}>
                 <View style={[styles.accountIconBox, { backgroundColor: color + '22' }]}>
-                  <Text style={{ fontSize: 22 }}>{acc.icon}</Text>
+                  <CategoryIcon name={acc.icon} size={22} color={color} />
                 </View>
                 <View style={styles.accountInfo}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -411,9 +412,9 @@ export default function AccountsScreen() {
                     </Text>
                   </View>
                   {isCredit && (
-                    <Text style={{ fontSize: 12, color: t.textMuted, marginTop: 6 }}>
-                      {isExpanded ? '▴' : '▾'}
-                    </Text>
+                    isExpanded
+                      ? <ChevronUp color={t.textMuted} size={14} style={{ marginTop: 6 }} />
+                      : <ChevronDown color={t.textMuted} size={14} style={{ marginTop: 6 }} />
                   )}
                 </View>
               </View>
@@ -516,7 +517,7 @@ export default function AccountsScreen() {
           ]}
           onPress={() => navigation.navigate('AddTransaction', { preset: 'transfer' })}
         >
-          <Text style={{ fontSize: 16, marginRight: 8 }}>⇄</Text>
+          <ArrowLeftRight color={Colors.primary} size={16} style={{ marginRight: 8 }} />
           <Text style={[styles.transferLabel, { color: Colors.primary }]}>Fund Transfer</Text>
         </TouchableOpacity>
 
@@ -558,7 +559,7 @@ export default function AccountsScreen() {
                     ]}
                     onPress={() => setForm((f) => ({ ...f, type }))}
                   >
-                    <Text style={{ fontSize: 18 }}>{TYPE_ICONS[type]}</Text>
+                    <CategoryIcon name={TYPE_ICONS[type]} size={20} color={form.type === type ? TYPE_COLORS[type] : t.textMuted} />
                     <Text
                       style={[
                         styles.typeChipLabel,

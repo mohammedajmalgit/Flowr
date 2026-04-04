@@ -137,4 +137,26 @@ FOREIGN KEY (\`account_id\`) REFERENCES \`accounts\`(\`id\`) ON UPDATE no action
 \`updated_at\` integer NOT NULL,
 FOREIGN KEY (\`category_id\`) REFERENCES \`categories\`(\`id\`) ON UPDATE no action ON DELETE no action
 )`,
+
+  // 0005 — custody_person_id on transactions
+  `ALTER TABLE \`transactions\` ADD COLUMN \`custody_person_id\` text`,
+
+  // 0006 — debit_day on emis (which day of month payment is debited)
+  `ALTER TABLE \`emis\` ADD COLUMN \`debit_day\` integer`,
+
+  // 0007 — delete default categories so they get re-seeded with icon names
+  // First NULL-out nullable FKs, then delete budgets (non-nullable FK), then delete the rows
+  [
+    `UPDATE \`transactions\` SET \`category_id\` = NULL WHERE \`category_id\` IN (SELECT \`id\` FROM \`categories\` WHERE \`is_default\` = 1)`,
+    `UPDATE \`recurring\` SET \`category_id\` = NULL WHERE \`category_id\` IN (SELECT \`id\` FROM \`categories\` WHERE \`is_default\` = 1)`,
+    `UPDATE \`emis\` SET \`category_id\` = NULL WHERE \`category_id\` IN (SELECT \`id\` FROM \`categories\` WHERE \`is_default\` = 1)`,
+    `DELETE FROM \`budgets\` WHERE \`category_id\` IN (SELECT \`id\` FROM \`categories\` WHERE \`is_default\` = 1)`,
+    `DELETE FROM \`categories\` WHERE \`is_default\` = 1`,
+  ].join(';'),
+
+  // 0008 — update existing account icons to Lucide icon names
+  `UPDATE \`accounts\` SET \`icon\` = 'landmark' WHERE \`type\` = 'savings'`,
+  `UPDATE \`accounts\` SET \`icon\` = 'banknote' WHERE \`type\` = 'cash'`,
+  `UPDATE \`accounts\` SET \`icon\` = 'smartphone' WHERE \`type\` = 'wallet'`,
+  `UPDATE \`accounts\` SET \`icon\` = 'credit-card' WHERE \`type\` = 'credit'`,
 ];

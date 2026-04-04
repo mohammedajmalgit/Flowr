@@ -7,8 +7,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import DateTimePicker, {
+  DateTimePickerChangeEvent,
+  DateTimePickerEvent,
+} from '@react-native-community/datetimepicker';
 import { Colors, useTheme } from '../theme';
+import { CalendarDays, X } from 'lucide-react-native';
 
 interface DatePickerFieldProps {
   value: Date | null;
@@ -41,18 +45,14 @@ export function DatePickerField({
   // iOS needs a local temp value before confirming
   const [tempDate, setTempDate] = useState<Date>(value ?? new Date());
 
-  const handleAndroidChange = (_event: DateTimePickerEvent, selected?: Date) => {
-    setShow(false);
-    if (selected) onChange(selected);
-  };
-
-  const handleIOSChange = (_event: DateTimePickerEvent, selected?: Date) => {
-    if (selected) setTempDate(selected);
-  };
-
   const handleOpen = () => {
     setTempDate(value ?? new Date());
     setShow(true);
+  };
+
+  // iOS: fires continuously as user spins the wheel
+  const handleIOSChange = (_event: DateTimePickerEvent, selected?: Date) => {
+    if (selected) setTempDate(selected);
   };
 
   return (
@@ -70,24 +70,30 @@ export function DatePickerField({
             onPress={() => onChange(null)}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Text style={[styles.clear, { color: t.textMuted }]}>✕</Text>
+            <X color={t.textMuted} size={16} />
           </TouchableOpacity>
         ) : (
-          <Text style={[styles.calIcon, { color: Colors.primary }]}>📅</Text>
+          <CalendarDays color={Colors.primary} size={18} />
         )}
       </TouchableOpacity>
 
+      {/* Android: show as dialog — uses new onValueChange / onDismiss API */}
       {Platform.OS === 'android' && show && (
         <DateTimePicker
           value={value ?? new Date()}
           mode="date"
           display="default"
-          onChange={handleAndroidChange}
+          onValueChange={(_event: DateTimePickerChangeEvent, selected: Date) => {
+            setShow(false);
+            onChange(selected);
+          }}
+          onDismiss={() => setShow(false)}
           minimumDate={minDate}
           maximumDate={maxDate}
         />
       )}
 
+      {/* iOS: bottom sheet spinner */}
       {Platform.OS === 'ios' && (
         <Modal visible={show} transparent animationType="fade" onRequestClose={() => setShow(false)}>
           <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => setShow(false)} />
@@ -131,8 +137,6 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   value: { fontSize: 15 },
-  calIcon: { fontSize: 18 },
-  clear: { fontSize: 16, paddingHorizontal: 4 },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.4)',

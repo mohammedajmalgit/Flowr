@@ -9,16 +9,19 @@ import {
   StatusBar,
   Alert,
   Modal,
+  Platform,
   ActivityIndicator,
 } from 'react-native';
+import DateTimePicker, { DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
 import { Search, ArrowLeftRight, Check } from 'lucide-react-native';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts, transactions, categories, splits, payments } from '../db/schema';
-import { eq, and, gte, lte, desc } from 'drizzle-orm';
+import { eq, and, gte, lte, desc, isNull } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { TabParamList } from '../navigation/types';
 
@@ -168,8 +171,10 @@ export default function TransactionsScreen() {
   const [accNameMap, setAccNameMap] = useState<Map<string, string>>(new Map());
 
   const [showSortModal, setShowSortModal] = useState(false);
-  const [editingPeriod, setEditingPeriod] = useState<'from' | 'to' | null>(null);
-  const [periodInputText, setPeriodInputText] = useState('');
+  const [showFromPicker, setShowFromPicker] = useState(false);
+  const [showToPicker, setShowToPicker] = useState(false);
+  const [iosPeriodTemp, setIosPeriodTemp] = useState<Date>(new Date());
+  const [iosPeriodField, setIosPeriodField] = useState<'from' | 'to'>('from');
 
   const dateRange = useMemo(
     () => getRange(activeTab, cursor, periodFrom, periodTo),
@@ -196,7 +201,11 @@ export default function TransactionsScreen() {
         .from(transactions)
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
         .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-        .where(and(gte(transactions.date, dateRange.start), lte(transactions.date, dateRange.end)))
+        .where(and(
+          gte(transactions.date, dateRange.start),
+          lte(transactions.date, dateRange.end),
+          isNull(transactions.custodyPersonId),
+        ))
         .orderBy(desc(transactions.date));
 
       setTxList(rows as TxRow[]);
@@ -237,36 +246,16 @@ export default function TransactionsScreen() {
     setPeriodTo(to);
   }
 
-  function openPeriodEdit(field: 'from' | 'to') {
-    const d = field === 'from' ? periodFrom : periodTo;
-    const dd = String(d.getDate()).padStart(2, '0');
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const yyyy = String(d.getFullYear());
-    setPeriodInputText(`${dd}/${mm}/${yyyy}`);
-    setEditingPeriod(field);
-  }
-
-  function handlePeriodInput(text: string) {
-    const digits = text.replace(/\D/g, '').slice(0, 8);
-    let out = digits;
-    if (digits.length > 4) out = digits.slice(0, 2) + '/' + digits.slice(2, 4) + '/' + digits.slice(4);
-    else if (digits.length > 2) out = digits.slice(0, 2) + '/' + digits.slice(2);
-    setPeriodInputText(out);
-  }
-
-  function commitPeriodEdit() {
-    const parts = periodInputText.split('/');
-    if (parts.length === 3 && parts[2].length === 4) {
-      const day = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1;
-      const year = parseInt(parts[2], 10);
-      const date = new Date(year, month, day);
-      if (!isNaN(date.getTime()) && day >= 1 && day <= 31 && month >= 0 && month <= 11) {
-        if (editingPeriod === 'from') setPeriodFrom(date);
-        else setPeriodTo(date);
-      }
+  function openPeriodPicker(field: 'from' | 'to') {
+    if (Platform.OS === 'ios') {
+      setIosPeriodField(field);
+      setIosPeriodTemp(field === 'from' ? periodFrom : periodTo);
+      if (field === 'from') setShowFromPicker(true);
+      else setShowToPicker(true);
+    } else {
+      if (field === 'from') setShowFromPicker(true);
+      else setShowToPicker(true);
     }
-    setEditingPeriod(null);
   }
 
   const deleteTx = useCallback(async (tx: TxRow) => {
@@ -433,7 +422,6 @@ export default function TransactionsScreen() {
           <View style={styles.periodDateRow}>
             {(['from', 'to'] as const).map((field, fi) => {
               const date = field === 'from' ? periodFrom : periodTo;
-              const isEditing = editingPeriod === field;
               const setDate = field === 'from' ? setPeriodFrom : setPeriodTo;
               return (
                 <React.Fragment key={field}>
@@ -442,37 +430,19 @@ export default function TransactionsScreen() {
                     <Text style={[styles.periodDateLabel, { color: t.textMuted }]}>
                       {field === 'from' ? 'From' : 'To'}
                     </Text>
-                    {isEditing ? (
-                      <View style={[styles.periodInputRow, { borderColor: Colors.primary }]}>
-                        <TextInput
-                          style={[styles.periodTextInput, { color: t.text }]}
-                          value={periodInputText}
-                          onChangeText={handlePeriodInput}
-                          onSubmitEditing={commitPeriodEdit}
-                          onBlur={commitPeriodEdit}
-                          keyboardType="number-pad"
-                          placeholder="DD/MM/YYYY"
-                          placeholderTextColor={t.textMuted}
-                          maxLength={10}
-                          autoFocus
-                          returnKeyType="done"
-                        />
-                      </View>
-                    ) : (
-                      <View style={styles.periodDateControl}>
-                        <TouchableOpacity onPress={() => setDate(shiftDate(date, -1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={[styles.periodArrow, { color: t.text }]}>‹</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={{ flex: 1 }} onPress={() => openPeriodEdit(field)}>
-                          <Text style={[styles.periodDateValue, { color: t.text }]} numberOfLines={1}>
-                            {fmtShort(date)}
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => setDate(shiftDate(date, 1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={[styles.periodArrow, { color: t.text }]}>›</Text>
-                        </TouchableOpacity>
-                      </View>
-                    )}
+                    <View style={styles.periodDateControl}>
+                      <TouchableOpacity onPress={() => setDate(shiftDate(date, -1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <Text style={[styles.periodArrow, { color: t.text }]}>‹</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={{ flex: 1 }} onPress={() => openPeriodPicker(field)}>
+                        <Text style={[styles.periodDateValue, { color: t.text }]} numberOfLines={1}>
+                          {fmtShort(date)}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setDate(shiftDate(date, 1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <Text style={[styles.periodArrow, { color: t.text }]}>›</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </React.Fragment>
               );
@@ -561,7 +531,7 @@ export default function TransactionsScreen() {
                   const amountColor = isTransfer ? Colors.primary : tx.type === 'income' ? Colors.income : Colors.expense;
                   const toAccName = tx.toAccountId ? accNameMap.get(tx.toAccountId) : null;
                   const label = isTransfer ? 'Transfer' : tx.catName ?? (tx.type === 'income' ? 'Income' : 'Uncategorized');
-                  const emoji = isTransfer ? null : tx.catEmoji ?? '💰';
+                  const emoji = isTransfer ? null : tx.catEmoji ?? 'circle-dollar-sign';
                   const metaLine = isTransfer
                     ? `${tx.accName ?? '—'} → ${toAccName ?? '—'}`
                     : `${tx.accName ?? '—'}${tx.notes ? '  ·  ' + tx.notes : ''}`;
@@ -577,7 +547,7 @@ export default function TransactionsScreen() {
                       <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
                         {isTransfer
                           ? <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
-                          : <Text style={{ fontSize: 18 }}>{emoji}</Text>
+                          : <CategoryIcon name={emoji!} size={18} color={Colors.primary} />
                         }
                       </View>
                       <View style={styles.txInfo}>
@@ -597,6 +567,82 @@ export default function TransactionsScreen() {
         <Text style={[styles.hint, { color: t.textMuted }]}>Tap to edit · Hold to delete</Text>
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* Period — From picker (Android) */}
+      {Platform.OS === 'android' && showFromPicker && (
+        <DateTimePicker
+          value={periodFrom}
+          mode="date"
+          display="default"
+          onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => { setShowFromPicker(false); setPeriodFrom(d); }}
+          onDismiss={() => setShowFromPicker(false)}
+        />
+      )}
+
+      {/* Period — To picker (Android) */}
+      {Platform.OS === 'android' && showToPicker && (
+        <DateTimePicker
+          value={periodTo}
+          mode="date"
+          display="default"
+          onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => { setShowToPicker(false); setPeriodTo(d); }}
+          onDismiss={() => setShowToPicker(false)}
+        />
+      )}
+
+      {/* Period — iOS modal picker (From) */}
+      {Platform.OS === 'ios' && (
+        <Modal visible={showFromPicker} transparent animationType="fade" onRequestClose={() => setShowFromPicker(false)}>
+          <TouchableOpacity
+            style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' } as any}
+            activeOpacity={1}
+            onPress={() => setShowFromPicker(false)}
+          />
+          <View style={[styles.iosDateSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.iosDateHeader, { borderBottomColor: t.border }]}>
+              <View style={{ width: 60 }} />
+              <Text style={{ fontSize: 16, fontWeight: '600', color: t.text }}>From Date</Text>
+              <TouchableOpacity onPress={() => { setPeriodFrom(iosPeriodTemp); setShowFromPicker(false); }}>
+                <Text style={{ fontSize: 15, fontWeight: '500', color: Colors.primary }}>Done</Text>
+              </TouchableOpacity>
+            </View>
+            <DateTimePicker
+              value={iosPeriodTemp}
+              mode="date"
+              display="spinner"
+              onChange={(_e, d?: Date) => { if (d) setIosPeriodTemp(d); }}
+              style={{ height: 216 }}
+            />
+          </View>
+        </Modal>
+      )}
+
+      {/* Period — iOS modal picker (To) */}
+      {Platform.OS === 'ios' && (
+        <Modal visible={showToPicker} transparent animationType="fade" onRequestClose={() => setShowToPicker(false)}>
+          <TouchableOpacity
+            style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' } as any}
+            activeOpacity={1}
+            onPress={() => setShowToPicker(false)}
+          />
+          <View style={[styles.iosDateSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.iosDateHeader, { borderBottomColor: t.border }]}>
+              <View style={{ width: 60 }} />
+              <Text style={{ fontSize: 16, fontWeight: '600', color: t.text }}>To Date</Text>
+              <TouchableOpacity onPress={() => { setPeriodTo(iosPeriodTemp); setShowToPicker(false); }}>
+                <Text style={{ fontSize: 15, fontWeight: '500', color: Colors.primary }}>Done</Text>
+              </TouchableOpacity>
+            </View>
+            <DateTimePicker
+              value={iosPeriodTemp}
+              mode="date"
+              display="spinner"
+              onChange={(_e, d?: Date) => { if (d) setIosPeriodTemp(d); }}
+              style={{ height: 216 }}
+            />
+          </View>
+        </Modal>
+      )}
 
       {/* Sort Modal */}
       <Modal visible={showSortModal} transparent animationType="slide" onRequestClose={() => setShowSortModal(false)}>
@@ -674,8 +720,15 @@ const styles = StyleSheet.create({
   periodArrow: { fontSize: 22, fontWeight: '300', lineHeight: 26, paddingHorizontal: 2 },
   periodDateValue: { flex: 1, fontSize: 13, fontWeight: '600', textAlign: 'center' },
   periodSep: { fontSize: 18, marginHorizontal: 10, marginTop: 14 },
-  periodInputRow: { borderWidth: 1.5, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 },
-  periodTextInput: { fontSize: 13, fontWeight: '600', textAlign: 'center', height: 30 },
+  iosDateSheet: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingBottom: 34,
+  },
+  iosDateHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 16, paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   presetRow: { flexDirection: 'row', gap: 8 },
   presetChip: { flex: 1, paddingVertical: 7, alignItems: 'center', borderRadius: 10, borderWidth: 1 },
   presetLabel: { fontSize: 11, fontWeight: '500' },

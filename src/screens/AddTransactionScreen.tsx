@@ -13,7 +13,9 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
-import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import DateTimePicker, { DateTimePickerChangeEvent, DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { CategoryIcon } from '../components/CategoryIcon';
+import { Plus, ChevronRight } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -86,6 +88,10 @@ export default function AddTransactionScreen() {
   const [splitEqualMode, setSplitEqualMode] = useState(true);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
 
+  // Custody state
+  const [custodyPersonId, setCustodyPersonId] = useState<string | null>(null);
+  const [showCustodyPicker, setShowCustodyPicker] = useState(false);
+
   const resetForm = useCallback(() => {
     setType('expense');
     setAmount('0');
@@ -102,6 +108,7 @@ export default function AddTransactionScreen() {
     setSplitEnabled(false);
     setSplitRows([]);
     setSplitEqualMode(true);
+    setCustodyPersonId(null);
   }, []);
 
   useFocusEffect(
@@ -345,6 +352,7 @@ export default function AddTransactionScreen() {
           date,
           notes: notes.trim() || null,
           tags: tagsJson,
+          custodyPersonId: type !== 'transfer' ? custodyPersonId : null,
           createdAt: now,
           updatedAt: now,
         });
@@ -529,7 +537,7 @@ export default function AddTransactionScreen() {
                     ]}
                     onPress={() => setCategoryId(cat.id)}
                   >
-                    <Text style={{ fontSize: 22, marginBottom: 4 }}>{cat.emoji}</Text>
+                    <CategoryIcon name={cat.emoji} size={22} color={categoryId === cat.id ? Colors.primary : t.textSecondary} style={{ marginBottom: 4 }} />
                     <Text
                       style={[
                         styles.catLabel,
@@ -546,7 +554,7 @@ export default function AddTransactionScreen() {
                   style={[styles.catChip, { backgroundColor: t.surface, borderColor: t.border, borderStyle: 'dashed' }]}
                   onPress={() => { setNewCatName(''); setNewCatEmoji('✦'); setShowAddCat(true); }}
                 >
-                  <Text style={{ fontSize: 22, marginBottom: 4, color: t.textMuted }}>+</Text>
+                  <Plus color={t.textMuted} size={22} style={{ marginBottom: 4 }} />
                   <Text style={[styles.catLabel, { color: t.textMuted }]}>New</Text>
                 </TouchableOpacity>
               </ScrollView>
@@ -571,7 +579,7 @@ export default function AddTransactionScreen() {
                     style={[styles.accPickerBtn, { backgroundColor: t.card, borderColor: t.border }]}
                     onPress={() => setShowAccModal(true)}
                   >
-                    <Text style={{ fontSize: 20, marginRight: 10 }}>{fromAcc?.icon ?? '🏦'}</Text>
+                    <CategoryIcon name={fromAcc?.icon ?? 'landmark'} size={20} color={Colors.primary} style={{ marginRight: 10 }} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.accPickerName, { color: t.text }]}>
                         {fromAcc?.name ?? 'Select account'}
@@ -582,7 +590,7 @@ export default function AddTransactionScreen() {
                         </Text>
                       )}
                     </View>
-                    <Text style={[styles.accPickerChevron, { color: t.textMuted }]}>›</Text>
+                    <ChevronRight color={t.textMuted} size={18} />
                   </TouchableOpacity>
                 )}
 
@@ -593,7 +601,7 @@ export default function AddTransactionScreen() {
                       style={[styles.accPickerBtn, { backgroundColor: t.card, borderColor: t.border }]}
                       onPress={() => setShowToAccModal(true)}
                     >
-                      <Text style={{ fontSize: 20, marginRight: 10 }}>{toAcc?.icon ?? '🏦'}</Text>
+                      <CategoryIcon name={toAcc?.icon ?? 'landmark'} size={20} color={Colors.primary} style={{ marginRight: 10 }} />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.accPickerName, { color: t.text }]}>
                           {toAcc?.name ?? 'Select account'}
@@ -604,7 +612,7 @@ export default function AddTransactionScreen() {
                           </Text>
                         )}
                       </View>
-                      <Text style={[styles.accPickerChevron, { color: t.textMuted }]}>›</Text>
+                      <ChevronRight color={t.textMuted} size={18} />
                     </TouchableOpacity>
                   </>
                 )}
@@ -616,7 +624,7 @@ export default function AddTransactionScreen() {
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Date</Text>
           <View style={[styles.dateRow, { backgroundColor: t.card, borderColor: t.border }]}>
             <TouchableOpacity onPress={() => shiftDate(-1)} style={styles.dateArrow}>
-              <Text style={[styles.dateArrowText, { color: Colors.primary }]}>‹</Text>
+              <ChevronRight color={Colors.primary} size={20} style={{ transform: [{ rotate: '180deg' }] }} />
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setShowDatePicker(true)} style={{ flex: 1, alignItems: 'center' }}>
               <Text style={[styles.dateValue, { color: t.text }]}>{fmtDate(date)}</Text>
@@ -626,19 +634,10 @@ export default function AddTransactionScreen() {
               style={styles.dateArrow}
               disabled={date.toDateString() === new Date().toDateString()}
             >
-              <Text
-                style={[
-                  styles.dateArrowText,
-                  {
-                    color:
-                      date.toDateString() === new Date().toDateString()
-                        ? t.textMuted
-                        : Colors.primary,
-                  },
-                ]}
-              >
-                ›
-              </Text>
+              <ChevronRight
+                color={date.toDateString() === new Date().toDateString() ? t.textMuted : Colors.primary}
+                size={20}
+              />
             </TouchableOpacity>
           </View>
 
@@ -649,10 +648,11 @@ export default function AddTransactionScreen() {
               mode="date"
               display="default"
               maximumDate={new Date()}
-              onChange={(_e: DateTimePickerEvent, d?: Date) => {
+              onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => {
                 setShowDatePicker(false);
-                if (d) setDate(d);
+                setDate(d);
               }}
+              onDismiss={() => setShowDatePicker(false)}
             />
           )}
           {Platform.OS === 'ios' && showDatePicker && (
@@ -792,6 +792,30 @@ export default function AddTransactionScreen() {
             </>
           )}
 
+          {/* Custody tagging — expense/income only */}
+          {type !== 'transfer' && !editTx && (
+            <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border, marginBottom: 6 }]}>
+              <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Tag as Custody</Text>
+              <TouchableOpacity
+                onPress={() => { setCustodyPersonId(null); if (!custodyPersonId) setShowCustodyPicker(true); }}
+                style={[styles.togglePill, { backgroundColor: custodyPersonId ? Colors.primary : t.border }]}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.toggleThumb, { transform: [{ translateX: custodyPersonId ? 16 : 0 }] }]} />
+              </TouchableOpacity>
+            </View>
+          )}
+          {custodyPersonId && type !== 'transfer' && (
+            <TouchableOpacity
+              style={[styles.splitAddPersonBtn, { borderColor: Colors.primary, marginBottom: 12 }]}
+              onPress={() => setShowCustodyPicker(true)}
+            >
+              <Text style={{ color: Colors.primary, fontSize: 14 }}>
+                For: <Text style={{ fontWeight: '600' }}>{dbPeople.find((p) => p.id === custodyPersonId)?.name ?? '—'}</Text>  (tap to change)
+              </Text>
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={[styles.saveBtn, { backgroundColor: accentColor, opacity: isSaving ? 0.7 : 1 }]}
             onPress={handleSave}
@@ -801,6 +825,30 @@ export default function AddTransactionScreen() {
             <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : editTx ? 'Update' : 'Save'}</Text>
           </TouchableOpacity>
           <View style={{ height: 24 }} />
+
+          {/* Custody person picker modal */}
+          <Modal visible={showCustodyPicker} transparent animationType="slide" onRequestClose={() => setShowCustodyPicker(false)}>
+            <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowCustodyPicker(false)}>
+              <View style={[styles.accSheet, { backgroundColor: t.card }]}>
+                <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+                <Text style={[styles.sheetTitle, { color: t.text }]}>Select Person (Custody)</Text>
+                {dbPeople.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.accRow, { borderBottomColor: t.border }]}
+                    onPress={() => { setCustodyPersonId(item.id); setShowCustodyPicker(false); }}
+                  >
+                    <Text style={[styles.accRowName, { color: t.text }]}>{item.name}</Text>
+                  </TouchableOpacity>
+                ))}
+                {dbPeople.length === 0 && (
+                  <Text style={{ color: t.textMuted, padding: 16, textAlign: 'center' }}>
+                    No people yet. Add them in the Custody screen.
+                  </Text>
+                )}
+              </View>
+            </TouchableOpacity>
+          </Modal>
 
           {/* Person picker modal */}
           <Modal visible={showPersonPicker} transparent animationType="slide" onRequestClose={() => setShowPersonPicker(false)}>
@@ -900,7 +948,7 @@ export default function AddTransactionScreen() {
                   style={[styles.accRow, { borderBottomColor: t.border }]}
                   onPress={() => { setAccountId(acc.id); setShowAccModal(false); }}
                 >
-                  <Text style={{ fontSize: 24, marginRight: 14 }}>{acc.icon}</Text>
+                  <CategoryIcon name={acc.icon} size={24} color={Colors.primary} style={{ marginRight: 14 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
                     <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>
@@ -943,7 +991,7 @@ export default function AddTransactionScreen() {
                   style={[styles.accRow, { borderBottomColor: t.border }]}
                   onPress={() => { setToAccountId(acc.id); setShowToAccModal(false); }}
                 >
-                  <Text style={{ fontSize: 24, marginRight: 14 }}>{acc.icon}</Text>
+                  <CategoryIcon name={acc.icon} size={24} color={Colors.primary} style={{ marginRight: 14 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
                     <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>

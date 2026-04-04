@@ -12,9 +12,11 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { ChevronLeft, Check, Plus } from 'lucide-react-native';
+import { ChevronLeft, Check, Plus, Users, TrendingDown } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import { DatePickerField } from '../components/DatePickerField';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { people, custodyEntries, accounts } from '../db/schema';
@@ -90,14 +92,16 @@ export default function CustodyScreen() {
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // Add-entry modal
+  // Add/edit-entry modal
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
   const [mode, setMode] = useState<EntryMode>('returned');
   const [amountText, setAmountText] = useState('');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [entryNotes, setEntryNotes] = useState('');
+  const [entryDate, setEntryDate] = useState<Date>(new Date());
   const [isSaving, setIsSaving] = useState(false);
 
   // Add-person inline inside modal
@@ -162,11 +166,27 @@ export default function CustodyScreen() {
   const activePeople = persons.filter((p) => p.balance !== 0);
 
   function openAddModal() {
+    setEditingEntryId(null);
     setMode('returned');
     setAmountText('');
     setSelectedPersonId(null);
     setSelectedAccountId(null);
     setEntryNotes('');
+    setEntryDate(new Date());
+    setShowAddPerson(false);
+    setNewPersonName('');
+    setNewPersonPhone('');
+    setShowAddModal(true);
+  }
+
+  function openEditEntry(entry: EntryRow) {
+    setEditingEntryId(entry.id);
+    setMode(entry.amount >= 0 ? 'received' : 'returned');
+    setAmountText(String(Math.abs(entry.amount)));
+    setSelectedPersonId(entry.personId);
+    setSelectedAccountId(entry.accountId);
+    setEntryNotes(entry.notes ?? '');
+    setEntryDate(entry.date instanceof Date ? entry.date : new Date(entry.date));
     setShowAddPerson(false);
     setNewPersonName('');
     setNewPersonPhone('');
@@ -236,15 +256,27 @@ export default function CustodyScreen() {
     setIsSaving(true);
     try {
       const db = getDb();
-      await db.insert(custodyEntries).values({
-        id: genId('cust'),
-        personId: selectedPersonId,
-        accountId: selectedAccountId,
-        amount: mode === 'received' ? amt : -amt,
-        date: new Date(),
-        notes: entryNotes.trim() || null,
-        createdAt: new Date(),
-      });
+      const signedAmt = mode === 'received' ? amt : -amt;
+      if (editingEntryId) {
+        await db.update(custodyEntries)
+          .set({
+            amount: signedAmt,
+            accountId: selectedAccountId!,
+            date: entryDate,
+            notes: entryNotes.trim() || null,
+          })
+          .where(eq(custodyEntries.id, editingEntryId));
+      } else {
+        await db.insert(custodyEntries).values({
+          id: genId('cust'),
+          personId: selectedPersonId!,
+          accountId: selectedAccountId!,
+          amount: signedAmt,
+          date: entryDate,
+          notes: entryNotes.trim() || null,
+          createdAt: new Date(),
+        });
+      }
       setShowAddModal(false);
       await loadData();
     } catch (e: any) {
@@ -295,7 +327,7 @@ export default function CustodyScreen() {
 
         {persons.length === 0 && (
           <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={{ fontSize: 36, marginBottom: 12 }}>🤲</Text>
+            <Users color={t.textMuted} size={36} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No entries yet.{'\n'}Tap "+ Entry" to record money you're holding.
             </Text>
@@ -350,11 +382,15 @@ export default function CustodyScreen() {
                           styles.entryRow,
                           i < personEntries.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
                         ]}
-                        onLongPress={() => handleDeleteEntry(e.id)}
+                        onLongPress={() => Alert.alert('Entry', 'What do you want to do?', [
+                          { text: 'Edit', onPress: () => openEditEntry(e) },
+                          { text: 'Delete', style: 'destructive', onPress: () => handleDeleteEntry(e.id) },
+                          { text: 'Cancel', style: 'cancel' },
+                        ])}
                         activeOpacity={0.7}
                       >
                         <View style={[styles.entryDot, { backgroundColor: isReceived ? Colors.income + '33' : Colors.expense + '33' }]}>
-                          <Text style={{ fontSize: 12 }}>{isReceived ? '↓' : '↑'}</Text>
+                          <TrendingDown color={isReceived ? Colors.income : Colors.expense} size={12} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.entryMode, { color: t.text }]}>
@@ -431,7 +467,7 @@ export default function CustodyScreen() {
             ) : (
               /* ── Main entry form ── */
               <>
-                <Text style={[styles.sheetTitle, { color: t.text }]}>Record Entry</Text>
+                <Text style={[styles.sheetTitle, { color: t.text }]}>{editingEntryId ? 'Edit Entry' : 'Record Entry'}</Text>
 
                 {/* Mode toggle */}
                 <View style={[styles.modeToggle, { backgroundColor: t.surface }]}>
@@ -473,7 +509,7 @@ export default function CustodyScreen() {
                       ? persons.find((p) => p.id === selectedPersonId)?.name ?? 'Select person…'
                       : 'Select person…'}
                   </Text>
-                  <Text style={{ color: t.textMuted, fontSize: 12 }}>▾</Text>
+                  <ChevronLeft color={t.textMuted} size={14} style={{ transform: [{ rotate: '270deg' }] }} />
                 </TouchableOpacity>
 
                 {/* Inline add person form */}
@@ -528,7 +564,7 @@ export default function CustodyScreen() {
                             ]}
                             onPress={() => setSelectedAccountId(acc.id)}
                           >
-                            <Text style={{ fontSize: 14, marginRight: 4 }}>{acc.icon}</Text>
+                            <CategoryIcon name={acc.icon} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
                             <Text style={[styles.personChipText, { color: selectedAccountId === acc.id ? Colors.primary : t.text }]}>
                               {acc.name}
                             </Text>
@@ -538,6 +574,14 @@ export default function CustodyScreen() {
                     </>
                   );
                 })()}
+
+                {/* Date */}
+                <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Date</Text>
+                <DatePickerField
+                  value={entryDate}
+                  onChange={(d) => setEntryDate(d ?? new Date())}
+                  maxDate={new Date()}
+                />
 
                 {/* Notes */}
                 <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Notes (optional)</Text>
@@ -557,7 +601,9 @@ export default function CustodyScreen() {
                   onPress={handleSaveEntry}
                   disabled={isSaving}
                 >
-                  <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : mode === 'received' ? 'Record Received' : 'Record Returned'}</Text>
+                  <Text style={styles.saveBtnText}>
+                    {isSaving ? 'Saving…' : editingEntryId ? 'Save Changes' : mode === 'received' ? 'Record Received' : 'Record Returned'}
+                  </Text>
                 </TouchableOpacity>
               </>
             )}

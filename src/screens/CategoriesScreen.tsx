@@ -13,7 +13,8 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Check } from 'lucide-react-native';
+import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Check, Tag } from 'lucide-react-native';
+import { CategoryIcon, CATEGORY_ICON_LIST } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
@@ -28,11 +29,6 @@ const PRESET_COLORS = [
   '#EC4899', '#6366F1', '#8A8AA0', '#4F6EF7', '#F59E0B',
 ];
 
-const COMMON_EMOJIS = [
-  '🍔', '🚗', '🛍️', '🎬', '💊', '📄', '📚', '✈️', '🏠', '✦',
-  '💼', '💻', '📈', '🎁', '💰', '🎯', '🏋️', '☕', '🎵', '🐾',
-  '🌿', '🏥', '🎓', '🔧', '🍕', '🚌', '💅', '🐶', '🎮', '⚡',
-];
 
 function genId(): string {
   return `cat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -48,7 +44,7 @@ type FormState = {
 
 const emptyForm = (): FormState => ({
   name: '',
-  emoji: '✦',
+  emoji: 'circle-dollar-sign',
   color: Colors.primary,
 });
 
@@ -243,7 +239,7 @@ export default function CategoriesScreen() {
           </View>
         ) : catList.length === 0 ? (
           <View style={styles.empty}>
-            <Text style={{ fontSize: 40, marginBottom: 12 }}>🏷️</Text>
+            <Tag color={t.textMuted} size={40} strokeWidth={1.5} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No {activeTab} categories.{'\n'}Tap + to add one.
             </Text>
@@ -274,9 +270,9 @@ export default function CategoriesScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Emoji bubble */}
+            {/* Icon bubble */}
             <View style={[styles.emojiBubble, { backgroundColor: cat.color + '22' }]}>
-              <Text style={{ fontSize: 20 }}>{cat.emoji}</Text>
+              <CategoryIcon name={cat.emoji} size={20} color={cat.color} />
             </View>
 
             {/* Name + badge */}
@@ -331,7 +327,7 @@ export default function CategoriesScreen() {
                     { backgroundColor: form.color + '22', borderColor: form.color },
                   ]}
                 >
-                  <Text style={{ fontSize: 28 }}>{form.emoji}</Text>
+                  <CategoryIcon name={form.emoji} size={28} color={form.color} />
                 </View>
                 <Text style={[styles.previewName, { color: t.text }]}>
                   {form.name || 'Category Name'}
@@ -351,23 +347,26 @@ export default function CategoriesScreen() {
                 placeholderTextColor={t.textMuted}
               />
 
-              {/* Emoji */}
-              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>EMOJI</Text>
+              {/* Icon picker */}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>ICON</Text>
               <View style={styles.emojiGrid}>
-                {COMMON_EMOJIS.map((e) => (
+                {CATEGORY_ICON_LIST.map((ic) => (
                   <TouchableOpacity
-                    key={e}
+                    key={ic.name}
                     style={[
                       styles.emojiCell,
                       {
-                        backgroundColor:
-                          form.emoji === e ? form.color + '33' : t.card,
-                        borderColor: form.emoji === e ? form.color : t.border,
+                        backgroundColor: form.emoji === ic.name ? form.color + '33' : t.card,
+                        borderColor: form.emoji === ic.name ? form.color : t.border,
                       },
                     ]}
-                    onPress={() => setForm((f) => ({ ...f, emoji: e }))}
+                    onPress={() => setForm((f) => ({ ...f, emoji: ic.name }))}
                   >
-                    <Text style={{ fontSize: 20 }}>{e}</Text>
+                    <CategoryIcon
+                      name={ic.name}
+                      size={20}
+                      color={form.emoji === ic.name ? form.color : t.textMuted}
+                    />
                   </TouchableOpacity>
                 ))}
               </View>

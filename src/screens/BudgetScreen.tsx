@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import { CategoryIcon } from '../components/CategoryIcon';
+import { Target } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { budgets, categories, transactions } from '../db/schema';
@@ -271,7 +273,7 @@ export default function BudgetScreen() {
         {/* Empty state */}
         {budgetRows.length === 0 && (
           <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
-            <Text style={{ fontSize: 36, marginBottom: 10 }}>🎯</Text>
+            <Target color={t.textMuted} size={36} style={{ marginBottom: 10 }} />
             <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No budgets set yet.{'\n'}Tap "+ Set Budget" to add a spending limit for a category.
             </Text>
@@ -295,7 +297,7 @@ export default function BudgetScreen() {
             >
               <View style={styles.budgetHeader}>
                 <View style={[styles.catIcon, { backgroundColor: row.catColor + '22' }]}>
-                  <Text style={{ fontSize: 18 }}>{row.catEmoji}</Text>
+                  <CategoryIcon name={row.catEmoji} size={18} color={row.catColor} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.budgetCat, { color: t.text }]}>{row.catName}</Text>
@@ -399,7 +401,7 @@ export default function BudgetScreen() {
                       ]}
                       onPress={() => !alreadyBudgeted && setFormCategoryId(cat.id)}
                     >
-                      <Text style={{ fontSize: 16, marginBottom: 4 }}>{cat.emoji}</Text>
+                      <CategoryIcon name={cat.emoji} size={16} color={selected ? Colors.primary : t.textMuted} style={{ marginBottom: 4 }} />
                       <Text style={[styles.catChipText, { color: selected ? Colors.primary : t.text }]}
                         numberOfLines={1}>
                         {cat.name}
