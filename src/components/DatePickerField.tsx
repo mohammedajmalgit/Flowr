@@ -9,7 +9,6 @@ import {
 } from 'react-native';
 import DateTimePicker, {
   DateTimePickerChangeEvent,
-  DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
 import { Colors, useTheme } from '../theme';
 import { CalendarDays, X } from 'lucide-react-native';
@@ -51,8 +50,8 @@ export function DatePickerField({
   };
 
   // iOS: fires continuously as user spins the wheel
-  const handleIOSChange = (_event: DateTimePickerEvent, selected?: Date) => {
-    if (selected) setTempDate(selected);
+  const handleIOSChange = (_event: DateTimePickerChangeEvent, selected: Date) => {
+    setTempDate(selected);
   };
 
   return (
@@ -113,7 +112,7 @@ export function DatePickerField({
               value={tempDate}
               mode="date"
               display="spinner"
-              onChange={handleIOSChange}
+              onValueChange={handleIOSChange}
               minimumDate={minDate}
               maximumDate={maxDate}
               style={{ height: 216 }}

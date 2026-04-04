@@ -13,7 +13,7 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
-import DateTimePicker, { DateTimePickerChangeEvent, DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import DateTimePicker, { DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { Plus, ChevronRight } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -675,7 +675,7 @@ export default function AddTransactionScreen() {
                   mode="date"
                   display="spinner"
                   maximumDate={new Date()}
-                  onChange={(_e: DateTimePickerEvent, d?: Date) => { if (d) setDate(d); }}
+                  onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => { setDate(d); }}
                   style={{ height: 216 }}
                 />
               </View>

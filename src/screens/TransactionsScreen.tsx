@@ -610,7 +610,7 @@ export default function TransactionsScreen() {
               value={iosPeriodTemp}
               mode="date"
               display="spinner"
-              onChange={(_e, d?: Date) => { if (d) setIosPeriodTemp(d); }}
+              onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => { setIosPeriodTemp(d); }}
               style={{ height: 216 }}
             />
           </View>
@@ -637,7 +637,7 @@ export default function TransactionsScreen() {
               value={iosPeriodTemp}
               mode="date"
               display="spinner"
-              onChange={(_e, d?: Date) => { if (d) setIosPeriodTemp(d); }}
+              onValueChange={(_e: DateTimePickerChangeEvent, d: Date) => { setIosPeriodTemp(d); }}
               style={{ height: 216 }}
             />
           </View>
