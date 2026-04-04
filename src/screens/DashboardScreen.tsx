@@ -8,6 +8,7 @@ import {
   StatusBar,
   ActivityIndicator,
 } from 'react-native';
+import { TrendingUp, TrendingDown, ArrowLeftRight, ChevronUp, ChevronDown, Target } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -293,7 +294,7 @@ export default function DashboardScreen() {
           style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
           onPress={() => navigation.navigate('Budget')}
         >
-          <Text style={{ fontSize: 18 }}>🎯</Text>
+          <Target color={t.text} size={20} strokeWidth={2} />
         </TouchableOpacity>
       </View>
 
@@ -322,18 +323,18 @@ export default function DashboardScreen() {
             {hiddenCount > 0 && (
               <TouchableOpacity onPress={() => setShowHidden((v) => !v)} style={styles.hiddenToggle}>
                 <Text style={styles.hiddenToggleText}>
-                  {showHidden ? `Showing all accounts  ▴` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden  ▾`}
+                  {showHidden ? `Showing all accounts ` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden `}{showHidden ? <ChevronUp color="#fff" size={13} /> : <ChevronDown color="#fff" size={13} />}
                 </Text>
               </TouchableOpacity>
             )}
             <View style={styles.netWorthRow}>
               <View style={styles.netWorthItem}>
-                <Text style={styles.netWorthItemLabel}>↑ Assets</Text>
+                <Text style={styles.netWorthItemLabel}><TrendingUp color="#fff" size={13} strokeWidth={2} /> Assets</Text>
                 <Text style={styles.netWorthItemValue}>{fmt(assets)}</Text>
               </View>
               <View style={styles.netWorthDivider} />
               <View style={styles.netWorthItem}>
-                <Text style={styles.netWorthItemLabel}>↓ Liabilities</Text>
+                <Text style={styles.netWorthItemLabel}><TrendingDown color="#fff" size={13} strokeWidth={2} /> Liabilities</Text>
                 <Text style={styles.netWorthItemValue}>{fmt(liabilities)}</Text>
               </View>
             </View>
@@ -505,7 +506,11 @@ export default function DashboardScreen() {
                   style={[styles.txRow, i < recentTx.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border }]}
                 >
                   <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
-                    <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? (tx.type === 'transfer' ? '↔' : '💰')}</Text>
+                    {tx.type === 'transfer' ? (
+                      <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
+                    ) : (
+                      <Text style={{ fontSize: 18 }}>{tx.catEmoji ?? '💰'}</Text>
+                    )}
                   </View>
                   <View style={styles.txInfo}>
                     <Text style={[styles.txLabel, { color: t.text }]}>
@@ -518,7 +523,7 @@ export default function DashboardScreen() {
                   <Text style={[styles.txAmount, {
                     color: tx.type === 'income' ? Colors.income : tx.type === 'transfer' ? Colors.primary : Colors.expense,
                   }]}>
-                    {tx.type === 'income' ? '+' : tx.type === 'transfer' ? '↔' : '−'}{fmt(tx.amount)}
+                    {tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '−'}{fmt(tx.amount)}
                   </Text>
                 </View>
               ))}

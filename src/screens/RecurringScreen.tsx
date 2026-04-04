@@ -13,6 +13,7 @@ import {
   Switch,
   ActivityIndicator,
 } from 'react-native';
+import { DatePickerField } from '../components/DatePickerField';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -93,8 +94,8 @@ type RForm = {
   accountId: string | null;
   frequency: FreqType;
   intervalDays: string;
-  startDate: string;
-  endDate: string;
+  startDate: Date;
+  endDate: Date | null;
   isActive: boolean;
 };
 
@@ -107,8 +108,8 @@ function emptyRForm(): RForm {
     accountId: null,
     frequency: 'monthly',
     intervalDays: '30',
-    startDate: formatDate(new Date()),
-    endDate: '',
+    startDate: new Date(),
+    endDate: null,
     isActive: true,
   };
 }
@@ -122,7 +123,7 @@ type EForm = {
   totalInstallments: string;
   accountId: string | null;
   categoryId: string | null;
-  startDate: string;
+  startDate: Date;
 };
 
 function emptyEForm(): EForm {
@@ -132,7 +133,7 @@ function emptyEForm(): EForm {
     totalInstallments: '',
     accountId: null,
     categoryId: null,
-    startDate: formatDate(new Date()),
+    startDate: new Date(),
   };
 }
 
@@ -302,10 +303,8 @@ export default function RecurringScreen() {
     const amount = parseFloat(rForm.amount);
     if (!amount || amount <= 0) { Alert.alert('Required', 'Enter a valid amount.'); return; }
     if (!rForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
-    const startDate = parseDate(rForm.startDate);
-    if (!startDate) { Alert.alert('Invalid', 'Enter start date as DD/MM/YYYY.'); return; }
-    const endDate = rForm.endDate ? parseDate(rForm.endDate) : null;
-    if (rForm.endDate && !endDate) { Alert.alert('Invalid', 'Enter end date as DD/MM/YYYY.'); return; }
+    const startDate = rForm.startDate;
+    const endDate = rForm.endDate;
 
     const nextDue = editingRId
       ? (recurringList.find((r) => r.id === editingRId)?.nextDue ?? startDate)
@@ -446,8 +445,7 @@ export default function RecurringScreen() {
     const totalInstallments = parseInt(eForm.totalInstallments, 10);
     if (!totalInstallments || totalInstallments <= 0) { Alert.alert('Required', 'Enter total number of installments.'); return; }
     if (!eForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
-    const startDate = parseDate(eForm.startDate);
-    if (!startDate) { Alert.alert('Invalid', 'Enter start date as DD/MM/YYYY.'); return; }
+    const startDate = eForm.startDate;
     const endDate = new Date(startDate);
     endDate.setMonth(endDate.getMonth() + totalInstallments);
 
@@ -577,8 +575,8 @@ export default function RecurringScreen() {
                           accountId: rule.accountId,
                           frequency: rule.frequency as FreqType,
                           intervalDays: String(rule.intervalDays ?? 30),
-                          startDate: formatDate(new Date(rule.startDate)),
-                          endDate: rule.endDate ? formatDate(new Date(rule.endDate)) : '',
+                          startDate: new Date(rule.startDate),
+                          endDate: rule.endDate ? new Date(rule.endDate) : null,
                           isActive: rule.isActive,
                         });
                         setShowRForm(true);
@@ -669,7 +667,7 @@ export default function RecurringScreen() {
                           totalInstallments: String(emi.totalInstallments),
                           accountId: emi.accountId,
                           categoryId: emi.categoryId ?? null,
-                          startDate: formatDate(new Date(emi.startDate)),
+                          startDate: new Date(emi.startDate),
                         });
                         setShowEForm(true);
                       }},
@@ -870,32 +868,20 @@ export default function RecurringScreen() {
               </ScrollView>
 
               {/* Start Date */}
-              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: rForm.startDate.length > 0 && !parseDate(rForm.startDate) ? Colors.expense : t.border }]}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE</Text>
+              <DatePickerField
                 value={rForm.startDate}
-                onChangeText={(v) => setRForm((f) => ({ ...f, startDate: v }))}
-                placeholder="DD/MM/YYYY"
-                placeholderTextColor={t.textMuted}
-                keyboardType="numbers-and-punctuation"
+                onChange={(d) => setRForm((f) => ({ ...f, startDate: d ?? new Date() }))}
               />
-              {rForm.startDate.length > 0 && !parseDate(rForm.startDate) && (
-                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
-              )}
 
               {/* End Date */}
-              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>END DATE (optional, DD/MM/YYYY)</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: rForm.endDate.length > 0 && !parseDate(rForm.endDate) ? Colors.expense : t.border }]}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>END DATE (optional)</Text>
+              <DatePickerField
                 value={rForm.endDate}
-                onChangeText={(v) => setRForm((f) => ({ ...f, endDate: v }))}
-                placeholder="DD/MM/YYYY"
-                placeholderTextColor={t.textMuted}
-                keyboardType="numbers-and-punctuation"
+                onChange={(d) => setRForm((f) => ({ ...f, endDate: d }))}
+                nullable
+                placeholder="No end date"
               />
-              {rForm.endDate.length > 0 && !parseDate(rForm.endDate) && (
-                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
-              )}
 
               {/* Active */}
               <View style={[styles.toggleRow, { backgroundColor: t.surface, borderColor: t.border }]}>
@@ -982,8 +968,7 @@ export default function RecurringScreen() {
                   {' · '}End month:{' '}
                   <Text style={{ color: t.text, fontWeight: '600' }}>
                     {(() => {
-                      const sd = parseDate(eForm.startDate);
-                      if (!sd) return '—';
+                      const sd = eForm.startDate;
                       const ed = new Date(sd);
                       ed.setMonth(ed.getMonth() + (parseInt(eForm.totalInstallments, 10) || 0));
                       return shortDate(ed);
@@ -1023,18 +1008,11 @@ export default function RecurringScreen() {
               </ScrollView>
 
               {/* Start Date */}
-              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: eForm.startDate.length > 0 && !parseDate(eForm.startDate) ? Colors.expense : t.border }]}
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE</Text>
+              <DatePickerField
                 value={eForm.startDate}
-                onChangeText={(v) => setEForm((f) => ({ ...f, startDate: v }))}
-                placeholder="DD/MM/YYYY"
-                placeholderTextColor={t.textMuted}
-                keyboardType="numbers-and-punctuation"
+                onChange={(d) => setEForm((f) => ({ ...f, startDate: d ?? new Date() }))}
               />
-              {eForm.startDate.length > 0 && !parseDate(eForm.startDate) && (
-                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
-              )}
 
               <View style={{ height: 40 }} />
             </ScrollView>

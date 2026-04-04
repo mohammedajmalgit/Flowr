@@ -11,6 +11,7 @@ import {
   Modal,
   ActivityIndicator,
 } from 'react-native';
+import { Search, ArrowLeftRight, Check } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -364,7 +365,7 @@ export default function TransactionsScreen() {
             style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
             onPress={() => { setShowSearch(!showSearch); if (showSearch) setSearch(''); }}
           >
-            <Text style={{ fontSize: 16 }}>🔍</Text>
+            <Search color={t.text} size={18} strokeWidth={2} />
           </TouchableOpacity>
         </View>
       </View>
@@ -383,7 +384,7 @@ export default function TransactionsScreen() {
       {/* Search bar */}
       {showSearch && (
         <View style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}>
-          <Text style={{ fontSize: 16, marginRight: 8 }}>🔍</Text>
+          <Search color={t.textMuted} size={16} strokeWidth={2} style={{ marginRight: 8 }} />
           <TextInput
             style={[styles.searchInput, { color: t.text }]}
             placeholder="Search by category, note, account…"
@@ -560,7 +561,7 @@ export default function TransactionsScreen() {
                   const amountColor = isTransfer ? Colors.primary : tx.type === 'income' ? Colors.income : Colors.expense;
                   const toAccName = tx.toAccountId ? accNameMap.get(tx.toAccountId) : null;
                   const label = isTransfer ? 'Transfer' : tx.catName ?? (tx.type === 'income' ? 'Income' : 'Uncategorized');
-                  const emoji = isTransfer ? '⇄' : tx.catEmoji ?? '💰';
+                  const emoji = isTransfer ? null : tx.catEmoji ?? '💰';
                   const metaLine = isTransfer
                     ? `${tx.accName ?? '—'} → ${toAccName ?? '—'}`
                     : `${tx.accName ?? '—'}${tx.notes ? '  ·  ' + tx.notes : ''}`;
@@ -574,14 +575,17 @@ export default function TransactionsScreen() {
                       onLongPress={() => deleteTx(tx)}
                     >
                       <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
-                        <Text style={{ fontSize: 18 }}>{emoji}</Text>
+                        {isTransfer
+                          ? <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
+                          : <Text style={{ fontSize: 18 }}>{emoji}</Text>
+                        }
                       </View>
                       <View style={styles.txInfo}>
                         <Text style={[styles.txLabel, { color: t.text }]}>{label}</Text>
                         <Text style={[styles.txMeta, { color: t.textMuted }]}>{metaLine}</Text>
                       </View>
                       <Text style={[styles.txAmount, { color: amountColor }]}>
-                        {isTransfer ? '⇄ ' : tx.type === 'income' ? '+' : '−'}{fmt(tx.amount)}
+                        {tx.type === 'income' ? '+' : tx.type !== 'transfer' ? '−' : ''}{fmt(tx.amount)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -612,7 +616,7 @@ export default function TransactionsScreen() {
                     <Text style={[styles.sortOptionLabel, { color: t.text }]}>{opt.label}</Text>
                     <Text style={[styles.sortOptionDesc, { color: t.textMuted }]}>{opt.desc}</Text>
                   </View>
-                  {active && <Text style={{ color: Colors.primary, fontSize: 18, fontWeight: '700' }}>✓</Text>}
+                  {active && <Check color={Colors.primary} size={18} strokeWidth={2.5} />}
                 </TouchableOpacity>
               );
             })}

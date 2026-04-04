@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   Platform,
@@ -10,6 +9,7 @@ import {
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Home, ListFilter, Wallet, MoreHorizontal, Plus } from 'lucide-react-native';
 
 import { TabParamList } from './types';
 import { Colors } from '../theme';
@@ -21,10 +21,6 @@ import MoreScreen from '../screens/MoreScreen';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 
-function TabIcon({ char, color }: { char: string; color: string }) {
-  return <Text style={{ fontSize: 22, color, lineHeight: 26 }}>{char}</Text>;
-}
-
 function AddTabButton({ onPress }: BottomTabBarButtonProps) {
   return (
     <TouchableOpacity
@@ -33,7 +29,7 @@ function AddTabButton({ onPress }: BottomTabBarButtonProps) {
       activeOpacity={0.85}
     >
       <View style={styles.addButtonCircle}>
-        <Text style={styles.addButtonPlus}>+</Text>
+        <Plus color="#FFFFFF" size={28} strokeWidth={2.5} />
       </View>
     </TouchableOpacity>
   );
@@ -45,8 +41,6 @@ export function TabNavigator() {
   const t = isDark ? Colors.dark : Colors.light;
   const insets = useSafeAreaInsets();
 
-  // On Android, bottom inset accounts for system nav bar (gesture bar or button bar).
-  // On iOS, safe area bottom is already the home indicator height.
   const bottomInset = insets.bottom;
   const tabBarHeight = Platform.OS === 'ios' ? 50 + bottomInset : 56 + bottomInset;
   const tabBarPaddingBottom = Platform.OS === 'ios' ? bottomInset : bottomInset + 6;
@@ -75,7 +69,7 @@ export function TabNavigator() {
         component={DashboardScreen}
         options={{
           tabBarLabel: 'Home',
-          tabBarIcon: ({ color }) => <TabIcon char="⌂" color={color} />,
+          tabBarIcon: ({ color }) => <Home color={color} size={22} strokeWidth={2} />,
         }}
       />
       <Tab.Screen
@@ -83,7 +77,7 @@ export function TabNavigator() {
         component={TransactionsScreen}
         options={{
           tabBarLabel: 'Transactions',
-          tabBarIcon: ({ color }) => <TabIcon char="☰" color={color} />,
+          tabBarIcon: ({ color }) => <ListFilter color={color} size={22} strokeWidth={2} />,
         }}
       />
       <Tab.Screen
@@ -99,7 +93,7 @@ export function TabNavigator() {
         component={AccountsScreen}
         options={{
           tabBarLabel: 'Accounts',
-          tabBarIcon: ({ color }) => <TabIcon char="◫" color={color} />,
+          tabBarIcon: ({ color }) => <Wallet color={color} size={22} strokeWidth={2} />,
         }}
       />
       <Tab.Screen
@@ -107,7 +101,7 @@ export function TabNavigator() {
         component={MoreScreen}
         options={{
           tabBarLabel: 'More',
-          tabBarIcon: ({ color }) => <TabIcon char="⋯" color={color} />,
+          tabBarIcon: ({ color }) => <MoreHorizontal color={color} size={22} strokeWidth={2} />,
         }}
       />
     </Tab.Navigator>
@@ -133,12 +127,5 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.45,
     shadowRadius: 12,
     elevation: 8,
-  },
-  addButtonPlus: {
-    color: '#FFFFFF',
-    fontSize: 30,
-    lineHeight: 34,
-    fontWeight: '300',
-    marginTop: -2,
   },
 });

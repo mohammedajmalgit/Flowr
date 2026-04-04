@@ -13,12 +13,13 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { accounts, transactions, categories } from '../db/schema';
+import { accounts, transactions, categories, people, splits } from '../db/schema';
 import { eq, and, asc } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { TabParamList, EditTxParams, MainTabNav } from '../navigation/types';
@@ -28,6 +29,8 @@ type Nav = MainTabNav;
 
 type DbAccount = { id: string; name: string; icon: string; type: string; balance: number; creditLimit: number | null };
 type DbCategory = { id: string; name: string; emoji: string };
+type DbPerson = { id: string; name: string };
+type SplitRow = { personId: string; name: string; share: string };
 
 const CALC_DIGIT_KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
 const CALC_OP_KEYS = ['+', '-', '='] as const;
@@ -57,6 +60,7 @@ export default function AddTransactionScreen() {
   const [notes, setNotes] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [date, setDate] = useState(new Date());
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
   const [calcOperand, setCalcOperand] = useState<string | null>(null);
   const [calcOperator, setCalcOperator] = useState<'+' | '-' | null>(null);
@@ -65,6 +69,7 @@ export default function AddTransactionScreen() {
 
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
   const [dbCategories, setDbCategories] = useState<DbCategory[]>([]);
+  const [dbPeople, setDbPeople] = useState<DbPerson[]>([]);
 
   // Account picker modal
   const [showAccModal, setShowAccModal] = useState(false);
@@ -74,6 +79,12 @@ export default function AddTransactionScreen() {
   const [showAddCat, setShowAddCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatEmoji, setNewCatEmoji] = useState('✦');
+
+  // Split state
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitRows, setSplitRows] = useState<SplitRow[]>([]);
+  const [splitEqualMode, setSplitEqualMode] = useState(true);
+  const [showPersonPicker, setShowPersonPicker] = useState(false);
 
   const resetForm = useCallback(() => {
     setType('expense');
@@ -88,6 +99,9 @@ export default function AddTransactionScreen() {
     setCalcOperand(null);
     setCalcOperator(null);
     setEditTx(null);
+    setSplitEnabled(false);
+    setSplitRows([]);
+    setSplitEqualMode(true);
   }, []);
 
   useFocusEffect(
@@ -97,12 +111,16 @@ export default function AddTransactionScreen() {
         const currentParams = (route.params ?? {}) as { edit?: EditTxParams; preset?: 'transfer' };
         const db = getDb();
 
-        const accs = await db
-          .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type, balance: accounts.balance, creditLimit: accounts.creditLimit })
-          .from(accounts)
-          .where(eq(accounts.isArchived, false))
-          .orderBy(asc(accounts.createdAt));
+        const [accs, ps] = await Promise.all([
+          db
+            .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type, balance: accounts.balance, creditLimit: accounts.creditLimit })
+            .from(accounts)
+            .where(eq(accounts.isArchived, false))
+            .orderBy(asc(accounts.createdAt)),
+          db.select({ id: people.id, name: people.name }).from(people).orderBy(asc(people.name)),
+        ]);
         setDbAccounts(accs);
+        setDbPeople(ps);
 
         if (currentParams.edit) {
           const e = currentParams.edit;
@@ -249,6 +267,17 @@ export default function AddTransactionScreen() {
         return;
       }
     }
+    if (splitEnabled && splitRows.length > 0) {
+      const totalShares = splitRows.reduce((sum, r) => sum + (parseFloat(r.share) || 0), 0);
+      if (splitRows.some((r) => !(parseFloat(r.share) > 0))) {
+        Alert.alert('Invalid split', 'Enter a share amount for each person.');
+        return;
+      }
+      if (totalShares >= amt) {
+        Alert.alert('Invalid split', 'The sum of others\' shares must be less than the total amount.');
+        return;
+      }
+    }
 
     setIsSaving(true);
     try {
@@ -342,35 +371,29 @@ export default function AddTransactionScreen() {
             .where(eq(accounts.id, toAccountId));
         }
 
+        // Insert split rows if enabled
+        if (splitEnabled && splitRows.length > 0) {
+          const splitNow = new Date();
+          for (const row of splitRows) {
+            const theirShare = parseFloat(row.share) || 0;
+            if (theirShare <= 0) continue;
+            const splitId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            await db.insert(splits).values({
+              id: splitId,
+              transactionId: newTxId,
+              personId: row.personId,
+              totalAmount: amt,
+              yourShare: amt - theirShare,
+              theirShare,
+              isSettled: false,
+              createdAt: splitNow,
+            });
+          }
+        }
+
         resetForm();
         navigation.setParams({ edit: undefined, preset: undefined } as any);
-
-        // Offer to split expense with others
-        if (type === 'expense') {
-          Alert.alert(
-            'Split this expense?',
-            'Would you like to split this expense with others?',
-            [
-              {
-                text: 'No', style: 'cancel',
-                onPress: () => navigation.navigate('Transactions', undefined),
-              },
-              {
-                text: 'Split it',
-                onPress: () => {
-                  navigation.navigate('Split', {
-                    existingTxId: newTxId,
-                    existingAmount: amt,
-                    existingAccountId: accountId!,
-                    existingDesc: notes.trim() || null,
-                  });
-                },
-              },
-            ],
-          );
-        } else {
-          navigation.navigate('Transactions', undefined);
-        }
+        navigation.navigate('Transactions', undefined);
         return;
       }
 
@@ -487,7 +510,13 @@ export default function AddTransactionScreen() {
           {type !== 'transfer' && (
             <>
               <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Category</Text>
-              <View style={styles.catGrid}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.catGridContent}
+                style={{ marginBottom: 20 }}
+                keyboardShouldPersistTaps="handled"
+              >
                 {dbCategories.map((cat) => (
                   <TouchableOpacity
                     key={cat.id}
@@ -520,7 +549,7 @@ export default function AddTransactionScreen() {
                   <Text style={{ fontSize: 22, marginBottom: 4, color: t.textMuted }}>+</Text>
                   <Text style={[styles.catLabel, { color: t.textMuted }]}>New</Text>
                 </TouchableOpacity>
-              </View>
+              </ScrollView>
             </>
           )}
 
@@ -589,7 +618,9 @@ export default function AddTransactionScreen() {
             <TouchableOpacity onPress={() => shiftDate(-1)} style={styles.dateArrow}>
               <Text style={[styles.dateArrowText, { color: Colors.primary }]}>‹</Text>
             </TouchableOpacity>
-            <Text style={[styles.dateValue, { color: t.text }]}>{fmtDate(date)}</Text>
+            <TouchableOpacity onPress={() => setShowDatePicker(true)} style={{ flex: 1, alignItems: 'center' }}>
+              <Text style={[styles.dateValue, { color: t.text }]}>{fmtDate(date)}</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => shiftDate(1)}
               style={styles.dateArrow}
@@ -610,6 +641,46 @@ export default function AddTransactionScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Native date picker (Android: dialog; iOS: modal spinner) */}
+          {Platform.OS === 'android' && showDatePicker && (
+            <DateTimePicker
+              value={date}
+              mode="date"
+              display="default"
+              maximumDate={new Date()}
+              onChange={(_e: DateTimePickerEvent, d?: Date) => {
+                setShowDatePicker(false);
+                if (d) setDate(d);
+              }}
+            />
+          )}
+          {Platform.OS === 'ios' && showDatePicker && (
+            <Modal transparent animationType="fade" onRequestClose={() => setShowDatePicker(false)}>
+              <TouchableOpacity
+                style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' } as any}
+                activeOpacity={1}
+                onPress={() => setShowDatePicker(false)}
+              />
+              <View style={[styles.iosDateSheet, { backgroundColor: t.card }]}>
+                <View style={[styles.iosDateHeader, { borderBottomColor: t.border }]}>
+                  <View style={{ width: 60 }} />
+                  <Text style={[{ fontSize: 16, fontWeight: '600', color: t.text }]}>Select Date</Text>
+                  <TouchableOpacity onPress={() => setShowDatePicker(false)}>
+                    <Text style={{ fontSize: 15, fontWeight: '500', color: Colors.primary }}>Done</Text>
+                  </TouchableOpacity>
+                </View>
+                <DateTimePicker
+                  value={date}
+                  mode="date"
+                  display="spinner"
+                  maximumDate={new Date()}
+                  onChange={(_e: DateTimePickerEvent, d?: Date) => { if (d) setDate(d); }}
+                  style={{ height: 216 }}
+                />
+              </View>
+            </Modal>
+          )}
 
           {/* Notes */}
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Notes</Text>
@@ -632,6 +703,95 @@ export default function AddTransactionScreen() {
             onChangeText={setTagsInput}
           />
 
+          {/* Split section — expense only, not in edit mode */}
+          {type === 'expense' && !editTx && (
+            <>
+              <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border }]}>
+                <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Split with others</Text>
+                <TouchableOpacity
+                  onPress={() => { setSplitEnabled((v) => !v); setSplitRows([]); }}
+                  style={[styles.togglePill, { backgroundColor: splitEnabled ? Colors.primary : t.border }]}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.toggleThumb, { transform: [{ translateX: splitEnabled ? 16 : 0 }] }]} />
+                </TouchableOpacity>
+              </View>
+
+              {splitEnabled && (
+                <View style={[styles.splitBox, { backgroundColor: t.card, borderColor: t.border }]}>
+                  {/* Equal split toggle */}
+                  <View style={[styles.splitEqualRow, { borderBottomColor: t.border }]}>
+                    <Text style={[styles.splitEqualLabel, { color: t.textMuted }]}>Equal split</Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSplitEqualMode((v) => !v);
+                        // Recalculate shares
+                        if (!splitEqualMode && splitRows.length > 0) {
+                          const each = ((parseFloat(amount) || 0) / (splitRows.length + 1)).toFixed(2);
+                          setSplitRows((rows) => rows.map((r) => ({ ...r, share: each })));
+                        }
+                      }}
+                      style={[styles.togglePillSm, { backgroundColor: splitEqualMode ? Colors.primary : t.border }]}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.toggleThumbSm, { transform: [{ translateX: splitEqualMode ? 12 : 0 }] }]} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Person rows */}
+                  {splitRows.map((row, idx) => {
+                    const equalShare = splitRows.length > 0
+                      ? ((parseFloat(amount) || 0) / (splitRows.length + 1)).toFixed(2)
+                      : '0';
+                    return (
+                      <View key={row.personId} style={[styles.splitPersonRow, { borderBottomColor: t.border }]}>
+                        <Text style={[styles.splitPersonName, { color: t.text }]} numberOfLines={1}>{row.name}</Text>
+                        <TextInput
+                          style={[styles.splitShareInput, { backgroundColor: t.surface, borderColor: t.border, color: t.text }]}
+                          value={splitEqualMode ? equalShare : row.share}
+                          onChangeText={(v) => {
+                            if (!splitEqualMode) {
+                              setSplitRows((rows) => rows.map((r, i) => i === idx ? { ...r, share: v } : r));
+                            }
+                          }}
+                          editable={!splitEqualMode}
+                          keyboardType="decimal-pad"
+                          placeholder="0"
+                          placeholderTextColor={t.textMuted}
+                        />
+                        <TouchableOpacity onPress={() => setSplitRows((rows) => rows.filter((_, i) => i !== idx))} style={styles.splitRemoveBtn}>
+                          <Text style={{ color: t.textMuted, fontSize: 18 }}>×</Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+
+                  {/* Your share summary */}
+                  {splitRows.length > 0 && (() => {
+                    const amt = parseFloat(amount) || 0;
+                    const theirTotal = splitEqualMode
+                      ? ((amt / (splitRows.length + 1)) * splitRows.length)
+                      : splitRows.reduce((s, r) => s + (parseFloat(r.share) || 0), 0);
+                    const yourShare = Math.max(0, amt - theirTotal);
+                    return (
+                      <Text style={[styles.splitYourShare, { color: t.textMuted }]}>
+                        Your share: <Text style={{ color: Colors.primary, fontWeight: '600' }}>₹{yourShare.toFixed(2)}</Text>
+                      </Text>
+                    );
+                  })()}
+
+                  {/* Add person button */}
+                  <TouchableOpacity
+                    style={[styles.splitAddPersonBtn, { borderColor: Colors.primary }]}
+                    onPress={() => setShowPersonPicker(true)}
+                  >
+                    <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 14 }}>+ Add person</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          )}
+
           <TouchableOpacity
             style={[styles.saveBtn, { backgroundColor: accentColor, opacity: isSaving ? 0.7 : 1 }]}
             onPress={handleSave}
@@ -641,6 +801,36 @@ export default function AddTransactionScreen() {
             <Text style={styles.saveBtnText}>{isSaving ? 'Saving…' : editTx ? 'Update' : 'Save'}</Text>
           </TouchableOpacity>
           <View style={{ height: 24 }} />
+
+          {/* Person picker modal */}
+          <Modal visible={showPersonPicker} transparent animationType="slide" onRequestClose={() => setShowPersonPicker(false)}>
+            <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowPersonPicker(false)}>
+              <View style={[styles.accSheet, { backgroundColor: t.card }]}>
+                <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+                <Text style={[styles.sheetTitle, { color: t.text }]}>Add person to split</Text>
+                {dbPeople.length === 0 ? (
+                  <Text style={[{ color: t.textMuted, padding: 20, textAlign: 'center' }]}>No people yet — add people in the Split or Custody screen.</Text>
+                ) : (
+                  <FlatList
+                    data={dbPeople.filter((p) => !splitRows.find((r) => r.personId === p.id))}
+                    keyExtractor={(p) => p.id}
+                    renderItem={({ item }) => (
+                      <TouchableOpacity
+                        style={[styles.accRow, { borderBottomColor: t.border }]}
+                        onPress={() => {
+                          const equalShare = ((parseFloat(amount) || 0) / (splitRows.length + 2)).toFixed(2);
+                          setSplitRows((rows) => [...rows, { personId: item.id, name: item.name, share: equalShare }]);
+                          setShowPersonPicker(false);
+                        }}
+                      >
+                        <Text style={[styles.accRowName, { color: t.text }]}>{item.name}</Text>
+                      </TouchableOpacity>
+                    )}
+                  />
+                )}
+              </View>
+            </TouchableOpacity>
+          </Modal>
         </ScrollView>
       </KeyboardAvoidingView>
       {/* Calculator Modal */}
@@ -909,16 +1099,14 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   // Category grid
-  catGrid: {
+  catGridContent: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 10,
-    marginBottom: 20,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
   },
   catChip: {
-    width: '22%',
-    flexGrow: 1,
-    maxWidth: 90,
+    width: 76,
     paddingVertical: 10,
     borderRadius: 14,
     borderWidth: 1.5,
@@ -1027,5 +1215,103 @@ const styles = StyleSheet.create({
     minHeight: 56,
   },
   emptyHint: { fontSize: 13, marginBottom: 20, fontStyle: 'italic' },
+  // Split
+  splitToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    marginBottom: 12,
+  },
+  splitBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 16,
+    overflow: 'hidden',
+  },
+  splitEqualRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  splitEqualLabel: { fontSize: 13 },
+  splitPersonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  splitPersonName: { flex: 1, fontSize: 14, fontWeight: '500' },
+  splitShareInput: {
+    width: 90,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 14,
+    textAlign: 'right',
+  },
+  splitRemoveBtn: { paddingHorizontal: 4 },
+  splitYourShare: { fontSize: 13, paddingHorizontal: 14, paddingVertical: 8 },
+  splitAddPersonBtn: {
+    margin: 12,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderStyle: 'dashed',
+  },
+  // Toggle pill
+  togglePill: {
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    padding: 2,
+  },
+  toggleThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#fff',
+  },
+  togglePillSm: {
+    width: 32,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: 'center',
+    padding: 2,
+  },
+  toggleThumbSm: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+  },
+  iosDateSheet: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingBottom: 34,
+  },
+  iosDateHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
 });
 

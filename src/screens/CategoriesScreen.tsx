@@ -13,6 +13,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Check } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
@@ -197,7 +198,7 @@ export default function CategoriesScreen() {
           style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
           onPress={openAdd}
         >
-          <Text style={{ fontSize: 18, color: t.text }}>+</Text>
+          <Plus color={t.text} size={20} strokeWidth={2.5} />
         </TouchableOpacity>
       </View>
 
@@ -228,7 +229,7 @@ export default function CategoriesScreen() {
               onPress={() => setActiveTab(tab)}
             >
               <Text style={[styles.tabLabel, { color: active ? color : t.textMuted }]}>
-                {tab === 'expense' ? '📤  Expense' : '📥  Income'}
+                {tab === 'expense' ? <TrendingDown color={active ? color : t.textMuted} size={14} strokeWidth={2} /> : <TrendingUp color={active ? color : t.textMuted} size={14} strokeWidth={2} />}{'  '}{tab === 'expense' ? 'Expense' : 'Income'}
               </Text>
             </TouchableOpacity>
           );
@@ -260,7 +261,7 @@ export default function CategoriesScreen() {
                 onPress={() => moveUp(index)}
                 style={[styles.reorderBtn, { opacity: index === 0 ? 0.2 : 1 }]}
               >
-                <Text style={[styles.reorderArrow, { color: t.textMuted }]}>▲</Text>
+                <ChevronUp color={t.textMuted} size={16} strokeWidth={2} />
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => moveDown(index)}
@@ -269,7 +270,7 @@ export default function CategoriesScreen() {
                   { opacity: index === catList.length - 1 ? 0.2 : 1 },
                 ]}
               >
-                <Text style={[styles.reorderArrow, { color: t.textMuted }]}>▼</Text>
+                <ChevronDown color={t.textMuted} size={16} strokeWidth={2} />
               </TouchableOpacity>
             </View>
 
@@ -291,12 +292,12 @@ export default function CategoriesScreen() {
 
             {/* Edit */}
             <TouchableOpacity style={styles.editBtn} onPress={() => openEdit(cat)}>
-              <Text style={{ fontSize: 14, color: t.textMuted }}>✏️</Text>
+              <Pencil color={t.textMuted} size={16} strokeWidth={2} />
             </TouchableOpacity>
 
             {/* Delete */}
             <TouchableOpacity style={styles.editBtn} onPress={() => confirmDelete(cat)}>
-              <Text style={{ fontSize: 14, color: Colors.expense }}>🗑️</Text>
+              <Trash2 color={Colors.expense} size={16} strokeWidth={2} />
             </TouchableOpacity>
           </View>
         ))}
@@ -385,7 +386,7 @@ export default function CategoriesScreen() {
                     onPress={() => setForm((f) => ({ ...f, color: c }))}
                   >
                     {form.color === c && (
-                      <Text style={{ fontSize: 12, color: '#fff' }}>✓</Text>
+                      <Check color="#fff" size={12} strokeWidth={3} />
                     )}
                   </TouchableOpacity>
                 ))}

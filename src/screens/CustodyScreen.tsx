@@ -12,6 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { ChevronLeft, Check, Plus } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -391,7 +392,7 @@ export default function CustodyScreen() {
               <>
                 <View style={styles.pickerHeader}>
                   <TouchableOpacity onPress={() => setShowPersonPicker(false)}>
-                    <Text style={{ color: Colors.primary, fontSize: 15 }}>← Back</Text>
+                    <ChevronLeft color={Colors.primary} size={20} strokeWidth={2} />
                   </TouchableOpacity>
                   <Text style={[styles.sheetTitle, { color: t.text, marginBottom: 0 }]}>Select Person</Text>
                   <View style={{ width: 60 }} />
@@ -412,7 +413,7 @@ export default function CustodyScreen() {
                           <Text style={[styles.personName, { color: t.text }]}>{p.name}</Text>
                           {p.phone ? <Text style={[styles.personSub, { color: t.textMuted }]}>{p.phone}</Text> : null}
                         </View>
-                        {selectedPersonId === p.id && <Text style={{ color: Colors.primary, fontSize: 18 }}>✓</Text>}
+                        {selectedPersonId === p.id && <Check color={Colors.primary} size={18} strokeWidth={2.5} />}
                       </TouchableOpacity>
                     );
                   })}
@@ -421,7 +422,7 @@ export default function CustodyScreen() {
                     onPress={() => { setShowPersonPicker(false); setShowAddPerson(true); }}
                   >
                     <View style={[styles.avatar, { backgroundColor: t.surface, marginRight: 12 }]}>
-                      <Text style={{ color: t.textMuted, fontSize: 20 }}>+</Text>
+                      <Plus color={t.textMuted} size={20} strokeWidth={2} />
                     </View>
                     <Text style={[styles.personName, { color: Colors.primary }]}>Add New Person</Text>
                   </TouchableOpacity>

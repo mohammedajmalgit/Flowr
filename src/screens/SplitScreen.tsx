@@ -15,6 +15,7 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Check, X } from 'lucide-react-native';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation/types';
@@ -841,7 +842,7 @@ export default function SplitScreen() {
                           {p.phone ? <Text style={[styles.personSub, { color: t.textMuted }]}>{p.phone}</Text> : null}
                         </View>
                         {nsParticipants[nsPickingForIndex ?? -1]?.personId === p.id && (
-                          <Text style={{ color: Colors.primary, fontSize: 18 }}>✓</Text>
+                          <Check color={Colors.primary} size={18} strokeWidth={2.5} />
                         )}
                       </TouchableOpacity>
                     );
@@ -996,7 +997,7 @@ export default function SplitScreen() {
                       {/* Remove */}
                       {nsParticipants.length > 1 && (
                         <TouchableOpacity onPress={() => removeParticipant(idx)} style={styles.removeBtn}>
-                          <Text style={{ color: Colors.expense, fontSize: 18, fontWeight: '700' }}>×</Text>
+                          <X color={Colors.expense} size={18} strokeWidth={2.5} />
                         </TouchableOpacity>
                       )}
                     </View>

@@ -13,6 +13,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { Plus, EyeOff } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -264,7 +265,7 @@ export default function AccountsScreen() {
           style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
           onPress={openAdd}
         >
-          <Text style={{ fontSize: 18, color: t.text }}>+</Text>
+          <Plus color={t.text} size={20} strokeWidth={2.5} />
         </TouchableOpacity>
       </View>
 
@@ -374,7 +375,7 @@ export default function AccountsScreen() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Text style={[styles.accountName, { color: t.text, flex: 1 }]} numberOfLines={1} ellipsizeMode="tail">{acc.name}</Text>
                     {acc.isExcluded && (
-                      <Text style={{ fontSize: 12, color: t.textMuted }}>⊘</Text>
+                      <EyeOff color={t.textMuted} size={12} strokeWidth={2} />
                     )}
                   </View>
                   <Text style={[styles.accountBank, { color: t.textMuted }]}>

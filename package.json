@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@op-engineering/op-sqlite": "^15.2.9",
+    "@react-native-community/datetimepicker": "^9.1.0",
     "@react-native/new-app-screen": "0.84.1",
     "@react-navigation/bottom-tabs": "^7.15.9",
     "@react-navigation/native": "^7.2.2",
@@ -18,11 +19,13 @@
     "drizzle-orm": "^0.45.2",
     "expo-modules-core": "^55.0.18",
     "expo-sqlite": "^55.0.11",
+    "lucide-react-native": "^1.7.0",
     "react": "19.2.3",
     "react-native": "0.84.1",
     "react-native-image-picker": "^8.2.1",
     "react-native-safe-area-context": "^5.5.2",
     "react-native-screens": "^4.24.0",
+    "react-native-svg": "^15.15.4",
     "uuid": "^9.0.1"
   },
   "devDependencies": {

@@ -10,6 +10,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { Trash2, ChevronRight } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -248,12 +249,12 @@ export default function MoreScreen() {
           onPress={openResetModal}
           activeOpacity={0.7}
         >
-          <Text style={{ fontSize: 20, marginRight: 12 }}>🗑️</Text>
+          <Trash2 color="#FF3B30" size={20} strokeWidth={2} style={{ marginRight: 12 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.resetBtnLabel, { color: '#FF3B30' }]}>Reset App Data</Text>
             <Text style={[styles.resetBtnDesc, { color: t.textMuted }]}>Clear selected tables permanently</Text>
           </View>
-          <Text style={{ color: '#FF3B30', fontSize: 18 }}>›</Text>
+          <ChevronRight color="#FF3B30" size={18} strokeWidth={2} />
         </TouchableOpacity>
 
         {/* App info */}
