@@ -11,6 +11,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -110,9 +111,11 @@ export default function AccountsScreen() {
   const [custodySums, setCustodySums] = useState<Record<string, number>>({});
   const [expandedCcId, setExpandedCcId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   const loadAccounts = useCallback(async () => {
     setLoadError(false);
+    setIsLoading(true);
     try {
       const db = getDb();
       const rows = await db
@@ -131,6 +134,8 @@ export default function AccountsScreen() {
       setCustodySums(sums);
     } catch (_e) {
       setLoadError(true);
+    } finally {
+      setIsLoading(false);
     }
   }, []);
 
@@ -274,7 +279,13 @@ export default function AccountsScreen() {
         </TouchableOpacity>
       )}
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      {isLoading ? (
+        <View style={styles.loadingBox}>
+          <ActivityIndicator color={Colors.primary} size="large" />
+        </View>
+      ) : null}
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll} style={isLoading ? { opacity: 0 } : undefined}>
         {/* Net Worth Banner */}
         <View style={[styles.banner, { backgroundColor: Colors.primary }]}>
           <View style={styles.bannerRow}>
@@ -361,7 +372,7 @@ export default function AccountsScreen() {
                 </View>
                 <View style={styles.accountInfo}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={[styles.accountName, { color: t.text }]}>{acc.name}</Text>
+                    <Text style={[styles.accountName, { color: t.text, flex: 1 }]} numberOfLines={1} ellipsizeMode="tail">{acc.name}</Text>
                     {acc.isExcluded && (
                       <Text style={{ fontSize: 12, color: t.textMuted }}>⊘</Text>
                     )}
@@ -457,9 +468,13 @@ export default function AccountsScreen() {
                       </Text>
                     </View>
                   </View>
-                  {cycleLabel && (
+                  {cycleLabel ? (
                     <Text style={[styles.ccCycle, { color: t.textMuted }]}>
                       Statement: {cycleLabel}
+                    </Text>
+                  ) : (
+                    <Text style={[styles.ccCycle, { color: t.textMuted, fontStyle: 'italic' }]}>
+                      Cycle not configured — tap Edit to set statement &amp; due dates.
                     </Text>
                   )}
                   {limit > 0 && (
@@ -699,6 +714,7 @@ export default function AccountsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  loadingBox: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   header: {
     flexDirection: 'row',
@@ -755,7 +771,7 @@ const styles = StyleSheet.create({
   accountName: { fontSize: 15, fontWeight: '600', marginBottom: 3 },
   accountBank: { fontSize: 11 },
   accountBalance: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
-  typeBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
+  typeBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, maxWidth: 72, alignSelf: 'flex-end' },
   typeBadgeText: { fontSize: 10, fontWeight: '600' },
   ccCard: {
     borderRadius: 16,

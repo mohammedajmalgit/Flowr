@@ -872,24 +872,30 @@ export default function RecurringScreen() {
               {/* Start Date */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
               <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: rForm.startDate.length > 0 && !parseDate(rForm.startDate) ? Colors.expense : t.border }]}
                 value={rForm.startDate}
                 onChangeText={(v) => setRForm((f) => ({ ...f, startDate: v }))}
                 placeholder="DD/MM/YYYY"
                 placeholderTextColor={t.textMuted}
                 keyboardType="numbers-and-punctuation"
               />
+              {rForm.startDate.length > 0 && !parseDate(rForm.startDate) && (
+                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
+              )}
 
               {/* End Date */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>END DATE (optional, DD/MM/YYYY)</Text>
               <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: rForm.endDate.length > 0 && !parseDate(rForm.endDate) ? Colors.expense : t.border }]}
                 value={rForm.endDate}
                 onChangeText={(v) => setRForm((f) => ({ ...f, endDate: v }))}
                 placeholder="DD/MM/YYYY"
                 placeholderTextColor={t.textMuted}
                 keyboardType="numbers-and-punctuation"
               />
+              {rForm.endDate.length > 0 && !parseDate(rForm.endDate) && (
+                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
+              )}
 
               {/* Active */}
               <View style={[styles.toggleRow, { backgroundColor: t.surface, borderColor: t.border }]}>
@@ -1019,13 +1025,16 @@ export default function RecurringScreen() {
               {/* Start Date */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>START DATE (DD/MM/YYYY)</Text>
               <TextInput
-                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: t.border }]}
+                style={[styles.input, { backgroundColor: t.surface, color: t.text, borderColor: eForm.startDate.length > 0 && !parseDate(eForm.startDate) ? Colors.expense : t.border }]}
                 value={eForm.startDate}
                 onChangeText={(v) => setEForm((f) => ({ ...f, startDate: v }))}
                 placeholder="DD/MM/YYYY"
                 placeholderTextColor={t.textMuted}
                 keyboardType="numbers-and-punctuation"
               />
+              {eForm.startDate.length > 0 && !parseDate(eForm.startDate) && (
+                <Text style={{ color: Colors.expense, fontSize: 11, marginTop: 4, marginBottom: 4 }}>Invalid date — use DD/MM/YYYY</Text>
+              )}
 
               <View style={{ height: 40 }} />
             </ScrollView>

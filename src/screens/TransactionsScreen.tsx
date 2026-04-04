@@ -9,6 +9,7 @@ import {
   StatusBar,
   Alert,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -175,10 +176,12 @@ export default function TransactionsScreen() {
   );
 
   const [loadError, setLoadError] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   const loadData = useCallback(async () => {
     if (!dateRange) return;
     setLoadError(false);
+    setIsLoading(true);
     try {
       const db = getDb();
       const rows = await db
@@ -203,6 +206,8 @@ export default function TransactionsScreen() {
       setAccNameMap(new Map(allAccs.map((a) => [a.id, a.name])));
     } catch (_e) {
       setLoadError(true);
+    } finally {
+      setIsLoading(false);
     }
   }, [dateRange]);
 
@@ -536,7 +541,11 @@ export default function TransactionsScreen() {
 
       {/* Transaction list */}
       <ScrollView style={styles.mainScroll} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {groups.length === 0 ? (
+        {isLoading ? (
+          <View style={styles.empty}>
+            <ActivityIndicator color={Colors.primary} size="large" />
+          </View>
+        ) : groups.length === 0 ? (
           <View style={styles.empty}>
             <Text style={{ fontSize: 40, marginBottom: 12 }}>📭</Text>
             <Text style={[styles.emptyText, { color: t.textMuted }]}>No transactions for this period.</Text>

@@ -22,11 +22,11 @@ const DEFAULT_INCOME_CATEGORIES = [
   { emoji: '✦', name: 'Other Income', color: '#8A8AA0' },
 ];
 
-export async function seedDefaultCategories(): Promise<void> {
+export async function seedDefaultCategories(force = false): Promise<void> {
   const db = getDb();
 
   const existing = await db.select().from(categories);
-  if (existing.length > 0) return; // already seeded
+  if (!force && existing.length > 0) return; // already seeded
 
   const now = new Date();
   const rows = [

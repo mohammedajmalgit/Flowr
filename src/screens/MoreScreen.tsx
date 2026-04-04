@@ -19,6 +19,7 @@ import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
 import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets } from '../db/schema';
 import { and, gte, lte } from 'drizzle-orm';
+import { seedDefaultCategories } from '../db/seed';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -134,24 +135,49 @@ export default function MoreScreen() {
             setIsClearing(true);
             try {
               const db = getDb();
-              // Order matters for FK constraints — delete dependents before parents
-              if (selected.has('payments')) { await db.delete(payments); }
-              if (selected.has('splits')) { await db.delete(splits); }
-              if (selected.has('custody')) { await db.delete(custodyEntries); }
-              if (selected.has('transactions')) { await db.delete(transactions); }
-              if (selected.has('emis')) { await db.delete(emis); }
-              if (selected.has('recurring')) { await db.delete(recurring); }
-              if (selected.has('people')) { await db.delete(people); }
-              // Reset account balances to opening_balance when clearing transactions
-              if (selected.has('accounts')) {
+              const { sql } = await import('drizzle-orm');
+
+              // Expand selection to include required dependents so FK constraints are never violated.
+              // e.g. deleting 'accounts' requires all account-referencing tables to be cleared first.
+              const toDelete = new Set(selected);
+
+              if (toDelete.has('splits'))       toDelete.add('payments');
+              if (toDelete.has('transactions')) { toDelete.add('payments'); toDelete.add('splits'); }
+              if (toDelete.has('people'))       { toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody'); }
+              if (toDelete.has('accounts')) {
+                toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody');
+                toDelete.add('transactions'); toDelete.add('emis'); toDelete.add('recurring');
+              }
+              if (toDelete.has('categories')) {
+                toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody');
+                toDelete.add('transactions'); toDelete.add('emis'); toDelete.add('recurring');
+                toDelete.add('budgets');
+              }
+
+              // Delete in strict FK-safe order: dependents first, parents last
+              if (toDelete.has('payments'))     await db.delete(payments);
+              if (toDelete.has('splits'))       await db.delete(splits);
+              if (toDelete.has('custody'))      await db.delete(custodyEntries);
+              if (toDelete.has('transactions')) await db.delete(transactions);
+              if (toDelete.has('emis'))         await db.delete(emis);
+              if (toDelete.has('recurring'))    await db.delete(recurring);
+              if (toDelete.has('budgets'))      await db.delete(budgets);
+
+              if (toDelete.has('accounts')) {
                 await db.delete(accounts);
               } else if (selected.has('transactions')) {
-                // Transactions cleared but accounts kept — reset balances to opening_balance
-                const { sql } = await import('drizzle-orm');
+                // Transactions cleared but accounts kept — reset running balances to opening balance
                 await db.update(accounts).set({ balance: sql`opening_balance` } as any);
               }
-              if (selected.has('budgets')) { await db.delete(budgets); }
-              if (selected.has('categories')) { await db.delete(categories); }
+
+              if (toDelete.has('categories')) {
+                await db.delete(categories);
+                // Re-seed default categories so the app remains functional
+                await seedDefaultCategories(true);
+              }
+
+              if (toDelete.has('people')) await db.delete(people);
+
               setShowResetModal(false);
               loadStats();
               Alert.alert('Done', 'Selected data has been cleared.');

@@ -11,6 +11,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
@@ -58,9 +59,11 @@ export default function CategoriesScreen() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [loadError, setLoadError] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   const loadCategories = useCallback(async () => {
     setLoadError(false);
+    setIsLoading(true);
     try {
       const db = getDb();
       const rows = await db
@@ -71,6 +74,8 @@ export default function CategoriesScreen() {
       setCatList(rows);
     } catch (_e) {
       setLoadError(true);
+    } finally {
+      setIsLoading(false);
     }
   }, [activeTab]);
 
@@ -231,14 +236,18 @@ export default function CategoriesScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {catList.length === 0 && (
+        {isLoading ? (
+          <View style={styles.empty}>
+            <ActivityIndicator color={Colors.primary} size="large" />
+          </View>
+        ) : catList.length === 0 ? (
           <View style={styles.empty}>
             <Text style={{ fontSize: 40, marginBottom: 12 }}>🏷️</Text>
             <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No {activeTab} categories.{'\n'}Tap + to add one.
             </Text>
           </View>
-        )}
+        ) : null}
 
         {catList.map((cat, index) => (
           <View
