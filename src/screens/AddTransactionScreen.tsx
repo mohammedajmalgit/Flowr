@@ -518,46 +518,64 @@ export default function AddTransactionScreen() {
           {type !== 'transfer' && (
             <>
               <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Category</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.catGridContent}
-                style={{ marginBottom: 20 }}
-                keyboardShouldPersistTaps="handled"
-              >
-                {dbCategories.map((cat) => (
-                  <TouchableOpacity
-                    key={cat.id}
-                    style={[
-                      styles.catChip,
-                      {
-                        backgroundColor: categoryId === cat.id ? Colors.primaryDim : t.card,
-                        borderColor: categoryId === cat.id ? Colors.primary : t.border,
-                      },
-                    ]}
-                    onPress={() => setCategoryId(cat.id)}
+              {(() => {
+                const allItems = [
+                  ...dbCategories.map((cat) => ({ type: 'cat' as const, cat })),
+                  { type: 'new' as const },
+                ];
+                // chunk into columns of 3 rows each
+                const ROWS = 3;
+                const columns: (typeof allItems)[] = [];
+                for (let i = 0; i < allItems.length; i += ROWS) {
+                  columns.push(allItems.slice(i, i + ROWS));
+                }
+                return (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.catGridContent}
+                    style={{ marginBottom: 20 }}
+                    keyboardShouldPersistTaps="handled"
                   >
-                    <CategoryIcon name={cat.emoji} size={22} color={categoryId === cat.id ? Colors.primary : t.textSecondary} style={{ marginBottom: 4 }} />
-                    <Text
-                      style={[
-                        styles.catLabel,
-                        { color: categoryId === cat.id ? Colors.primary : t.textSecondary },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {cat.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-                {/* Quick-add tile */}
-                <TouchableOpacity
-                  style={[styles.catChip, { backgroundColor: t.surface, borderColor: t.border, borderStyle: 'dashed' }]}
-                  onPress={() => { setNewCatName(''); setNewCatEmoji('✦'); setShowAddCat(true); }}
-                >
-                  <Plus color={t.textMuted} size={22} style={{ marginBottom: 4 }} />
-                  <Text style={[styles.catLabel, { color: t.textMuted }]}>New</Text>
-                </TouchableOpacity>
-              </ScrollView>
+                    {columns.map((col, ci) => (
+                      <View key={ci} style={styles.catColumn}>
+                        {col.map((item, ri) =>
+                          item.type === 'cat' ? (
+                            <TouchableOpacity
+                              key={item.cat.id}
+                              style={[
+                                styles.catChip,
+                                {
+                                  backgroundColor: categoryId === item.cat.id ? Colors.primaryDim : t.card,
+                                  borderColor: categoryId === item.cat.id ? Colors.primary : t.border,
+                                },
+                              ]}
+                              onPress={() => setCategoryId(item.cat.id)}
+                            >
+                              <CategoryIcon name={item.cat.emoji} size={22} color={categoryId === item.cat.id ? Colors.primary : t.textSecondary} style={{ marginBottom: 4 }} />
+                              <Text
+                                style={[styles.catLabel, { color: categoryId === item.cat.id ? Colors.primary : t.textSecondary }]}
+                                numberOfLines={1}
+                              >
+                                {item.cat.name}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <TouchableOpacity
+                              key="new"
+                              style={[styles.catChip, { backgroundColor: t.surface, borderColor: t.border, borderStyle: 'dashed' }]}
+                              onPress={() => { setNewCatName(''); setNewCatEmoji('✦'); setShowAddCat(true); }}
+                            >
+                              <Plus color={t.textMuted} size={22} style={{ marginBottom: 4 }} />
+                              <Text style={[styles.catLabel, { color: t.textMuted }]}>New</Text>
+                            </TouchableOpacity>
+                          )
+                        )}
+                      </View>
+                    ))}
+                  </ScrollView>
+                );
+              })()}
             </>
           )}
 
@@ -619,6 +637,33 @@ export default function AddTransactionScreen() {
               </>
             );
           })()}
+
+          {/* Custody tagging — expense/income only, right after account selection */}
+          {type !== 'transfer' && !editTx && (
+            <>
+              <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border, marginBottom: custodyPersonId ? 8 : 20 }]}>
+                <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Tag as Custody</Text>
+                <TouchableOpacity
+                  onPress={() => { setCustodyPersonId(null); if (!custodyPersonId) setShowCustodyPicker(true); }}
+                  style={[styles.togglePill, { backgroundColor: custodyPersonId ? Colors.primary : t.border }]}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.toggleThumb, { transform: [{ translateX: custodyPersonId ? 16 : 0 }] }]} />
+                </TouchableOpacity>
+              </View>
+              {custodyPersonId && (
+                <TouchableOpacity
+                  style={[styles.splitAddPersonBtn, { borderColor: Colors.primary, marginBottom: 20 }]}
+                  onPress={() => setShowCustodyPicker(true)}
+                >
+                  <Text style={{ color: Colors.primary, fontSize: 14 }}>
+                    For: <Text style={{ fontWeight: '600' }}>{dbPeople.find((p) => p.id === custodyPersonId)?.name ?? '—'}</Text>
+                    {'  '}(tap to change)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
+          )}
 
           {/* Date */}
           <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Date</Text>
@@ -792,29 +837,6 @@ export default function AddTransactionScreen() {
             </>
           )}
 
-          {/* Custody tagging — expense/income only */}
-          {type !== 'transfer' && !editTx && (
-            <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border, marginBottom: 6 }]}>
-              <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Tag as Custody</Text>
-              <TouchableOpacity
-                onPress={() => { setCustodyPersonId(null); if (!custodyPersonId) setShowCustodyPicker(true); }}
-                style={[styles.togglePill, { backgroundColor: custodyPersonId ? Colors.primary : t.border }]}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.toggleThumb, { transform: [{ translateX: custodyPersonId ? 16 : 0 }] }]} />
-              </TouchableOpacity>
-            </View>
-          )}
-          {custodyPersonId && type !== 'transfer' && (
-            <TouchableOpacity
-              style={[styles.splitAddPersonBtn, { borderColor: Colors.primary, marginBottom: 12 }]}
-              onPress={() => setShowCustodyPicker(true)}
-            >
-              <Text style={{ color: Colors.primary, fontSize: 14 }}>
-                For: <Text style={{ fontWeight: '600' }}>{dbPeople.find((p) => p.id === custodyPersonId)?.name ?? '—'}</Text>  (tap to change)
-              </Text>
-            </TouchableOpacity>
-          )}
 
           <TouchableOpacity
             style={[styles.saveBtn, { backgroundColor: accentColor, opacity: isSaving ? 0.7 : 1 }]}
@@ -1152,6 +1174,10 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 4,
     paddingVertical: 2,
+  },
+  catColumn: {
+    flexDirection: 'column',
+    gap: 10,
   },
   catChip: {
     width: 76,

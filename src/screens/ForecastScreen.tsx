@@ -1,14 +1,14 @@
-import React, { useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useState, useCallback, useRef } from 'react';
+import { View, Text, ScrollView, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { TrendingUp, TrendingDown, FileText } from 'lucide-react-native';
+import { TrendingUp, TrendingDown, FileText, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { recurring, emis, accounts } from '../db/schema';
 import type { Recurring, Emi } from '../db/schema';
 import { eq } from 'drizzle-orm';
 
-type Period = 'Monthly' | 'Yearly';
+const CARD_WIDTH = Dimensions.get('window').width - 80;
 
 type MonthRow = {
   label: string; // e.g. "Apr 2026"
@@ -117,12 +117,12 @@ function emiActiveInMonth(emi: Emi, year: number, month: number, paidSoFar: numb
 // ---------------------------------------------------------------------------
 export default function ForecastScreen() {
   const t = useTheme();
-  const [period, setPeriod] = useState<Period>('Monthly');
   const [recurringList, setRecurringList] = useState<Recurring[]>([]);
   const [emiList, setEmiList] = useState<Emi[]>([]);
   const [currentBalance, setCurrentBalance] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [expandedMonth, setExpandedMonth] = useState<string | null>(null);
+  const [cardIndex, setCardIndex] = useState(0);
+  const flatRef = useRef<FlatList<MonthRow>>(null);
 
   // ---------------------------------------------------------------------------
   // Load
@@ -152,7 +152,7 @@ export default function ForecastScreen() {
   // Generate forecast
   // ---------------------------------------------------------------------------
   const now = new Date();
-  const forecastMonths = 24;
+  const forecastMonths = 12;
 
   const activeRecurring = recurringList.filter((r) => r.isActive);
   const activeEmis = emiList.filter((e) => !e.isSettled);
@@ -227,20 +227,14 @@ export default function ForecastScreen() {
     });
   }
 
-  // Yearly rollup
-  const yearMap: Record<string, { inflow: number; outflow: number; balance: number }> = {};
-  for (const row of monthRows) {
-    const key = String(row.year);
-    if (!yearMap[key]) yearMap[key] = { inflow: 0, outflow: 0, balance: 0 };
-    yearMap[key].inflow += row.inflow;
-    yearMap[key].outflow += row.outflow;
-    yearMap[key].balance = row.balance; // end-of-year balance
-  }
-  const yearRows = Object.entries(yearMap).map(([year, v]) => ({ year, ...v }));
-
-  // Summary for current month recurring
   const totalMonthlyCommitted = monthlyRecurringOutflow + activeEmis.reduce((s, e) => s + e.amount, 0);
   const totalMonthlyInflow = monthlyRecurringInflow;
+
+  function navigateCard(dir: -1 | 1) {
+    const next = Math.max(0, Math.min(monthRows.length - 1, cardIndex + dir));
+    setCardIndex(next);
+    flatRef.current?.scrollToIndex({ index: next, animated: true });
+  }
 
   // ---------------------------------------------------------------------------
   // Render
@@ -311,76 +305,113 @@ export default function ForecastScreen() {
         </View>
       )}
 
-      {/* View toggle */}
-      <View style={styles.periodRow}>
-        {(['Monthly', 'Yearly'] as Period[]).map((p) => (
+      {/* Monthly forecast cards */}
+      <View style={styles.cardNavHeader}>
+        <Text style={[styles.sectionTitle, { color: t.textSecondary, marginBottom: 0 }]}>
+          Projected Balance — Next 12 Months
+        </Text>
+        <View style={styles.cardNavBtns}>
           <TouchableOpacity
-            key={p}
-            style={[styles.periodBtn, { backgroundColor: period === p ? Colors.primary : t.surface }]}
-            onPress={() => setPeriod(p)}
+            style={[styles.cardNavBtn, { backgroundColor: t.surface, opacity: cardIndex === 0 ? 0.35 : 1 }]}
+            onPress={() => navigateCard(-1)}
+            disabled={cardIndex === 0}
           >
-            <Text style={[styles.periodLabel, { color: period === p ? '#fff' : t.textSecondary }]}>{p}</Text>
+            <ChevronLeft color={t.text} size={18} strokeWidth={2} />
           </TouchableOpacity>
-        ))}
+          <Text style={[styles.cardNavCounter, { color: t.textMuted }]}>{cardIndex + 1}/{monthRows.length}</Text>
+          <TouchableOpacity
+            style={[styles.cardNavBtn, { backgroundColor: t.surface, opacity: cardIndex === monthRows.length - 1 ? 0.35 : 1 }]}
+            onPress={() => navigateCard(1)}
+            disabled={cardIndex === monthRows.length - 1}
+          >
+            <ChevronRight color={t.text} size={18} strokeWidth={2} />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Forecast Table */}
-      <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Projected Balance (24 months)</Text>
-      <View style={[styles.forecastTable, { backgroundColor: t.card, borderColor: t.border }]}>
-        <View style={[styles.forecastHeader, { borderBottomColor: t.border }]}>
-          <Text style={[styles.fhCell, { color: t.textMuted, flex: 1.4 }]}>Period</Text>
-          <Text style={[styles.fhCell, { color: t.textMuted }]}>In</Text>
-          <Text style={[styles.fhCell, { color: t.textMuted }]}>Out</Text>
-          <Text style={[styles.fhCell, { color: t.textMuted, textAlign: 'right' }]}>Balance</Text>
-        </View>
-
-        {period === 'Monthly' && monthRows.map((row, i) => {
-          const isExpanded = expandedMonth === row.label;
-          const hasDetail = row.emiItems.length > 0 || row.recurItems.length > 0;
+      <FlatList
+        ref={flatRef}
+        data={monthRows}
+        horizontal
+        pagingEnabled={false}
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={CARD_WIDTH + 12}
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingHorizontal: 2, gap: 12 }}
+        onMomentumScrollEnd={(e) => {
+          const idx = Math.round(e.nativeEvent.contentOffset.x / (CARD_WIDTH + 12));
+          setCardIndex(Math.max(0, Math.min(monthRows.length - 1, idx)));
+        }}
+        keyExtractor={(row) => row.label}
+        renderItem={({ item: row, index }) => {
+          const isActive = index === cardIndex;
+          const isCurrentMonth = row.year === now.getFullYear() && row.month === now.getMonth();
           return (
-            <View key={row.label}>
-              <TouchableOpacity
-                style={[styles.forecastRow, i < monthRows.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
-                onPress={() => hasDetail && setExpandedMonth(isExpanded ? null : row.label)}
-              >
-                <Text style={[styles.fcCell, { color: t.textSecondary, flex: 1.4 }]}>{row.label}</Text>
-                <Text style={[styles.fcCell, { color: Colors.income }]}>{row.inflow > 0 ? fmt(row.inflow) : '—'}</Text>
-                <Text style={[styles.fcCell, { color: Colors.expense }]}>{row.outflow > 0 ? fmt(row.outflow) : '—'}</Text>
-                <Text style={[styles.fcCell, { color: row.balance >= 0 ? Colors.primary : Colors.expense, textAlign: 'right', fontWeight: '600' }]}>
-                  {fmt(row.balance)}
+            <View style={[
+              styles.forecastCard,
+              {
+                width: CARD_WIDTH,
+                backgroundColor: isActive ? Colors.primary : t.card,
+                borderColor: isActive ? Colors.primary : t.border,
+                opacity: isActive ? 1 : 0.8,
+              },
+            ]}>
+              <View style={styles.forecastCardHeader}>
+                <Text style={[styles.forecastCardMonth, { color: isActive ? '#fff' : t.text }]}>
+                  {row.label}
+                  {isCurrentMonth ? ' ·  Now' : ''}
                 </Text>
-              </TouchableOpacity>
-              {isExpanded && hasDetail && (
-                <View style={[styles.expandedDetail, { backgroundColor: t.surface }]}>
-                  {row.recurItems.map((item, j) => (
-                    <Text key={j} style={[styles.detailItem, { color: t.textMuted }]}>• {item}</Text>
+                <Text style={[
+                  styles.forecastCardNet,
+                  { color: isActive ? '#fff' : row.netChange >= 0 ? Colors.income : Colors.expense },
+                ]}>
+                  {row.netChange >= 0 ? '+' : ''}{fmt(row.netChange)}
+                </Text>
+              </View>
+
+              <Text style={[styles.forecastCardBalance, { color: isActive ? '#fff' : row.balance >= 0 ? t.text : Colors.expense }]}>
+                {fmt(row.balance)}
+              </Text>
+              <Text style={[styles.forecastCardBalLabel, { color: isActive ? 'rgba(255,255,255,0.65)' : t.textMuted }]}>Projected Balance</Text>
+
+              <View style={styles.forecastCardRow}>
+                <View style={styles.forecastCardStat}>
+                  <Text style={[styles.forecastCardStatVal, { color: isActive ? 'rgba(255,255,255,0.9)' : Colors.income }]}>
+                    {row.inflow > 0 ? fmt(row.inflow) : '—'}
+                  </Text>
+                  <Text style={[styles.forecastCardStatLabel, { color: isActive ? 'rgba(255,255,255,0.6)' : t.textMuted }]}>In</Text>
+                </View>
+                <View style={[styles.forecastCardDivider, { backgroundColor: isActive ? 'rgba(255,255,255,0.2)' : t.border }]} />
+                <View style={styles.forecastCardStat}>
+                  <Text style={[styles.forecastCardStatVal, { color: isActive ? 'rgba(255,255,255,0.9)' : Colors.expense }]}>
+                    {row.outflow > 0 ? fmt(row.outflow) : '—'}
+                  </Text>
+                  <Text style={[styles.forecastCardStatLabel, { color: isActive ? 'rgba(255,255,255,0.6)' : t.textMuted }]}>Out</Text>
+                </View>
+              </View>
+
+              {(row.recurItems.length > 0 || row.emiItems.length > 0) && (
+                <View style={[styles.forecastCardItems, { borderTopColor: isActive ? 'rgba(255,255,255,0.2)' : t.border }]}>
+                  {row.recurItems.slice(0, 2).map((item, j) => (
+                    <Text key={j} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>• {item}</Text>
                   ))}
-                  {row.emiItems.map((item, j) => (
-                    <Text key={`e${j}`} style={[styles.detailItem, { color: t.textMuted }]}>📋 {item}</Text>
+                  {row.emiItems.slice(0, 2).map((item, j) => (
+                    <Text key={`e${j}`} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>· {item}</Text>
                   ))}
+                  {(row.recurItems.length + row.emiItems.length) > 4 && (
+                    <Text style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.5)' : t.textMuted }]}>
+                      +{row.recurItems.length + row.emiItems.length - 4} more
+                    </Text>
+                  )}
                 </View>
               )}
             </View>
           );
-        })}
+        }}
+      />
 
-        {period === 'Yearly' && yearRows.map((row, i) => (
-          <View
-            key={row.year}
-            style={[styles.forecastRow, i < yearRows.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
-          >
-            <Text style={[styles.fcCell, { color: t.textSecondary, flex: 1.4, fontWeight: '600' }]}>{row.year}</Text>
-            <Text style={[styles.fcCell, { color: Colors.income }]}>{fmt(row.inflow)}</Text>
-            <Text style={[styles.fcCell, { color: Colors.expense }]}>{fmt(row.outflow)}</Text>
-            <Text style={[styles.fcCell, { color: row.balance >= 0 ? Colors.primary : Colors.expense, textAlign: 'right', fontWeight: '700' }]}>
-              {fmt(row.balance)}
-            </Text>
-          </View>
-        ))}
-      </View>
-
-      <Text style={[styles.disclaimer, { color: t.textMuted }]}>
-        * Forecast based on active recurring rules and EMIs. Actual amounts may vary.
+      <Text style={[styles.disclaimer, { color: t.textMuted, marginTop: 16 }]}>
+        * Based on active recurring rules and EMIs. Actual amounts may vary.
       </Text>
 
       <View style={{ height: 40 }} />
@@ -403,15 +434,24 @@ const styles = StyleSheet.create({
   committedLabel: { fontSize: 14, fontWeight: '500' },
   committedSub: { fontSize: 11, marginTop: 2 },
   committedAmount: { fontSize: 14, fontWeight: '600' },
-  periodRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  periodBtn: { paddingHorizontal: 20, paddingVertical: 8, borderRadius: 10 },
-  periodLabel: { fontSize: 13, fontWeight: '600' },
-  forecastTable: { borderRadius: 16, borderWidth: 1, overflow: 'hidden', marginBottom: 12 },
-  forecastHeader: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1 },
-  fhCell: { flex: 1, fontSize: 11, fontWeight: '700' },
-  forecastRow: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 12 },
-  fcCell: { flex: 1, fontSize: 12 },
-  expandedDetail: { paddingHorizontal: 14, paddingBottom: 10 },
-  detailItem: { fontSize: 12, lineHeight: 20 },
+  // Card nav header
+  cardNavHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  cardNavBtns: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardNavBtn: { borderRadius: 8, padding: 6 },
+  cardNavCounter: { fontSize: 12, fontWeight: '600', minWidth: 32, textAlign: 'center' },
+  // Forecast cards
+  forecastCard: { borderRadius: 20, borderWidth: 1, padding: 18, overflow: 'hidden' },
+  forecastCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  forecastCardMonth: { fontSize: 14, fontWeight: '700' },
+  forecastCardNet: { fontSize: 13, fontWeight: '600' },
+  forecastCardBalance: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5, marginBottom: 2 },
+  forecastCardBalLabel: { fontSize: 11, marginBottom: 14 },
+  forecastCardRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  forecastCardStat: { flex: 1, alignItems: 'center' },
+  forecastCardStatVal: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
+  forecastCardStatLabel: { fontSize: 10 },
+  forecastCardDivider: { width: 1, height: 28 },
+  forecastCardItems: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, gap: 3 },
+  forecastCardItem: { fontSize: 11, lineHeight: 16 },
   disclaimer: { fontSize: 11, textAlign: 'center', marginBottom: 8 },
 });

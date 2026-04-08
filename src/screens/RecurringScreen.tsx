@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { DatePickerField } from '../components/DatePickerField';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { RefreshCw, FileText, ChevronUp, ChevronDown } from 'lucide-react-native';
+import { RefreshCw, FileText, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -170,6 +170,13 @@ export default function RecurringScreen() {
   const [eForm, setEForm] = useState<EForm>(emptyEForm());
   const [eSaving, setESaving] = useState(false);
   const [emiTab, setEmiTab] = useState<EmiTab>('Ongoing');
+  const [expandedEmiId, setExpandedEmiId] = useState<string | null>(null);
+  const [emiSort, setEmiSort] = useState<'label' | 'amount' | 'remaining'>('label');
+
+  // Log payment modal
+  const [showLogModal, setShowLogModal] = useState(false);
+  const [logEmiTarget, setLogEmiTarget] = useState<Emi | null>(null);
+  const [logDate, setLogDate] = useState<Date>(new Date());
 
   // ---------------------------------------------------------------------------
   // Load
@@ -415,45 +422,43 @@ export default function RecurringScreen() {
   // ---------------------------------------------------------------------------
   // Log EMI payment
   // ---------------------------------------------------------------------------
-  async function handleLogEmiPayment(emi: Emi) {
-    Alert.alert(
-      'Log Payment',
-      `Log installment #${emi.paidInstallments + 1} of ${emi.totalInstallments} for "${emi.label}" (${fmt(emi.amount)})?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log',
-          onPress: async () => {
-            const db = getDb();
-            const now = new Date();
-            const newPaid = emi.paidInstallments + 1;
-            const isFullyPaid = newPaid >= emi.totalInstallments;
+  function handleLogEmiPayment(emi: Emi) {
+    setLogEmiTarget(emi);
+    setLogDate(new Date());
+    setShowLogModal(true);
+  }
 
-            await db.insert(transactions).values({
-              id: genId('tx'),
-              type: 'expense',
-              amount: emi.amount,
-              categoryId: emi.categoryId ?? null,
-              accountId: emi.accountId,
-              date: now,
-              notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
-              createdAt: now,
-              updatedAt: now,
-            });
+  async function saveLogPayment() {
+    if (!logEmiTarget) return;
+    const emi = logEmiTarget;
+    const db = getDb();
+    const now = new Date();
+    const newPaid = emi.paidInstallments + 1;
+    const isFullyPaid = newPaid >= emi.totalInstallments;
 
-            await db.update(accounts)
-              .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
-              .where(eq(accounts.id, emi.accountId));
+    await db.insert(transactions).values({
+      id: genId('tx'),
+      type: 'expense',
+      amount: emi.amount,
+      categoryId: emi.categoryId ?? null,
+      accountId: emi.accountId,
+      date: logDate,
+      notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
+      createdAt: now,
+      updatedAt: now,
+    });
 
-            await db.update(emis)
-              .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
-              .where(eq(emis.id, emi.id));
+    await db.update(accounts)
+      .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
+      .where(eq(accounts.id, emi.accountId));
 
-            loadData();
-          },
-        },
-      ],
-    );
+    await db.update(emis)
+      .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
+      .where(eq(emis.id, emi.id));
+
+    setShowLogModal(false);
+    setLogEmiTarget(null);
+    loadData();
   }
 
   // ---------------------------------------------------------------------------
@@ -556,6 +561,15 @@ export default function RecurringScreen() {
   const dueRecurringCount = recurringList.filter(
     (r) => r.isActive && isDueToday(new Date(r.nextDue)),
   ).length;
+
+  const sortedEmiList = useMemo(() => {
+    const list = emiList.filter((e) => emiTab === 'Ongoing' ? !e.isSettled : e.isSettled);
+    return [...list].sort((a, b) => {
+      if (emiSort === 'amount') return b.amount - a.amount;
+      if (emiSort === 'remaining') return (b.totalInstallments - b.paidInstallments) - (a.totalInstallments - a.paidInstallments);
+      return a.label.localeCompare(b.label);
+    });
+  }, [emiList, emiTab, emiSort]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -724,20 +738,31 @@ export default function RecurringScreen() {
         {/* ---- EMI Tab ---- */}
         {activeTab === 'EMIs' && (
           <>
-            {/* Ongoing / Past sub-tabs */}
-            <View style={[styles.emiSubTabRow, { backgroundColor: t.surface }]}>
-              {(['Ongoing', 'Past'] as EmiTab[]).map((tab) => (
-                <TouchableOpacity
-                  key={tab}
-                  style={[styles.emiSubTab, emiTab === tab && { backgroundColor: t.card }]}
-                  onPress={() => setEmiTab(tab)}
-                >
-                  <Text style={[styles.emiSubTabLabel, { color: emiTab === tab ? t.text : t.textMuted }]}>{tab}</Text>
-                </TouchableOpacity>
-              ))}
+            {/* Ongoing / Past sub-tabs + sort */}
+            <View style={styles.emiHeaderRow}>
+              <View style={[styles.emiSubTabRow, { backgroundColor: t.surface, flex: 1 }]}>
+                {(['Ongoing', 'Past'] as EmiTab[]).map((tab) => (
+                  <TouchableOpacity
+                    key={tab}
+                    style={[styles.emiSubTab, emiTab === tab && { backgroundColor: t.card }]}
+                    onPress={() => setEmiTab(tab)}
+                  >
+                    <Text style={[styles.emiSubTabLabel, { color: emiTab === tab ? t.text : t.textMuted }]}>{tab}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TouchableOpacity
+                style={[styles.emiSortBtn, { backgroundColor: t.surface }]}
+                onPress={() => setEmiSort((s) => s === 'label' ? 'amount' : s === 'amount' ? 'remaining' : 'label')}
+              >
+                <ArrowUpDown color={t.textMuted} size={14} strokeWidth={2} />
+                <Text style={[styles.emiSortLabel, { color: t.textMuted }]}>
+                  {emiSort === 'label' ? 'A–Z' : emiSort === 'amount' ? 'Amt' : 'Left'}
+                </Text>
+              </TouchableOpacity>
             </View>
 
-            {emiList.filter((e) => emiTab === 'Ongoing' ? !e.isSettled : e.isSettled).length === 0 && (
+            {sortedEmiList.length === 0 && (
               <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
                 <FileText color={t.textMuted} size={36} style={{ marginBottom: 10 }} />
                 <Text style={[styles.emptyText, { color: t.textMuted }]}>
@@ -746,17 +771,20 @@ export default function RecurringScreen() {
                 </Text>
               </View>
             )}
-            {emiList.filter((e) => emiTab === 'Ongoing' ? !e.isSettled : e.isSettled).map((emi) => {
+            {sortedEmiList.map((emi) => {
               const remaining = emi.totalInstallments - emi.paidInstallments;
               const pct = (emi.paidInstallments / emi.totalInstallments) * 100;
               const totalPaid = emi.paidInstallments * emi.amount;
               const totalRemaining = remaining * emi.amount;
               const acc = accountMap[emi.accountId];
               const cat = emi.categoryId ? categoryMap[emi.categoryId] : null;
+              const isExpanded = expandedEmiId === emi.id;
               return (
                 <TouchableOpacity
                   key={emi.id}
+                  activeOpacity={0.85}
                   style={[styles.emiCard, { backgroundColor: t.card, borderColor: t.border }]}
+                  onPress={() => setExpandedEmiId(isExpanded ? null : emi.id)}
                   onLongPress={() => {
                     Alert.alert(emi.label, 'What do you want to do?', [
                       { text: 'Edit', onPress: () => {
@@ -793,9 +821,16 @@ export default function RecurringScreen() {
                       <Text style={[styles.emiMeta, { color: t.textMuted }]}>
                         {acc?.name ?? '—'}
                         {' · '}{shortDate(new Date(emi.startDate))} – {shortDate(new Date(emi.endDate))}
+                        {emi.debitDay != null ? ` · Debit day ${emi.debitDay}` : ''}
                       </Text>
                     </View>
-                    <Text style={[styles.emiMonthly, { color: Colors.expense }]}>{fmt(emi.amount)}/mo</Text>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.emiMonthly, { color: Colors.expense }]}>{fmt(emi.amount)}/mo</Text>
+                      {isExpanded
+                        ? <ChevronUp color={t.textMuted} size={14} style={{ marginTop: 2 }} />
+                        : <ChevronDown color={t.textMuted} size={14} style={{ marginTop: 2 }} />
+                      }
+                    </View>
                   </View>
 
                   <View style={[styles.progressBg, { backgroundColor: t.surface }]}>
@@ -821,7 +856,7 @@ export default function RecurringScreen() {
                     </View>
                   </View>
 
-                  {!emi.isSettled && (
+                  {isExpanded && !emi.isSettled && (
                     <View style={[styles.emiBtns, { borderTopColor: t.border }]}>
                       <TouchableOpacity
                         style={[styles.emiLogBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
@@ -848,6 +883,40 @@ export default function RecurringScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* ========================================================= */}
+      {/* Log Payment Modal                                          */}
+      {/* ========================================================= */}
+      <Modal visible={showLogModal} transparent animationType="fade" onRequestClose={() => setShowLogModal(false)}>
+        <TouchableOpacity
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)' }}
+          activeOpacity={1}
+          onPress={() => setShowLogModal(false)}
+        />
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }}>
+          <View style={[styles.logModalSheet, { backgroundColor: t.card }]}>
+            <View style={[styles.sheetHeader, { borderBottomColor: t.border }]}>
+              <TouchableOpacity onPress={() => setShowLogModal(false)}>
+                <Text style={{ color: Colors.primary, fontSize: 16 }}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={[styles.sheetTitle, { color: t.text }]}>Log Payment</Text>
+              <TouchableOpacity onPress={saveLogPayment}>
+                <Text style={{ color: Colors.primary, fontSize: 16, fontWeight: '700' }}>Log</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ padding: 20 }}>
+              {logEmiTarget && (
+                <Text style={{ color: t.textSecondary, fontSize: 13, marginBottom: 16 }}>
+                  {logEmiTarget.label} — Installment #{logEmiTarget.paidInstallments + 1}/{logEmiTarget.totalInstallments} · {fmt(logEmiTarget.amount)}
+                </Text>
+              )}
+              <Text style={[styles.fieldLabel, { color: t.textSecondary, marginTop: 0 }]}>Payment Date</Text>
+              <DatePickerField value={logDate} onChange={(d) => setLogDate(d ?? new Date())} />
+              <View style={{ height: 20 }} />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* ========================================================= */}
       {/* Recurring Form Modal                                       */}
@@ -1151,9 +1220,13 @@ const styles = StyleSheet.create({
   logAllBtn: { fontSize: 13, fontWeight: '700' },
 
   // EMI sub-tabs
-  emiSubTabRow: { flexDirection: 'row', borderRadius: 10, padding: 3, marginBottom: 14 },
+  emiHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
+  emiSubTabRow: { flexDirection: 'row', borderRadius: 10, padding: 3 },
   emiSubTab: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
   emiSubTabLabel: { fontSize: 13, fontWeight: '600' },
+  emiSortBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9 },
+  emiSortLabel: { fontSize: 11, fontWeight: '600' },
+  logModalSheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 34 },
 
   // Recurring card
   recurCard: { borderRadius: 16, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },

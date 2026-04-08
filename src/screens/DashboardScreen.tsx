@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,9 @@ import {
   StyleSheet,
   StatusBar,
   ActivityIndicator,
+  Dimensions,
 } from 'react-native';
-import { TrendingUp, TrendingDown, ArrowLeftRight, ChevronUp, ChevronDown, Target, CircleDollarSign } from 'lucide-react-native';
+import { TrendingUp, TrendingDown, ArrowLeftRight, Target, CircleDollarSign, Users } from 'lucide-react-native';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -16,7 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts, transactions, categories, budgets } from '../db/schema';
-import { eq, and, gte, lte, desc } from 'drizzle-orm';
+import { eq, and, gte, lte, desc, isNotNull } from 'drizzle-orm';
 import type { RootStackParamList } from '../navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -65,17 +66,47 @@ function fmtDate(date: Date): string {
   return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
-// Builds 7 daily buckets ending today for the spending trend chart
-function buildDailyBuckets(): { label: string; date: Date }[] {
-  const buckets: { label: string; date: Date }[] = [];
+// Builds 7 daily buckets ending today
+function buildDailyBuckets(): { label: string; start: Date; end: Date }[] {
   const DAY_LABELS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-  for (let i = 6; i >= 0; i--) {
+  return Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
-    d.setDate(d.getDate() - i);
-    d.setHours(0, 0, 0, 0);
-    buckets.push({ label: i === 0 ? 'Today' : DAY_LABELS[d.getDay()], date: d });
+    d.setDate(d.getDate() - (6 - i));
+    const start = new Date(d); start.setHours(0, 0, 0, 0);
+    const end = new Date(d); end.setHours(23, 59, 59, 999);
+    return { label: i === 6 ? 'Today' : DAY_LABELS[d.getDay()], start, end };
+  });
+}
+
+// Builds 4 weekly buckets for the current month
+function buildWeeklyBuckets(): { label: string; start: Date; end: Date }[] {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+  const buckets: { label: string; start: Date; end: Date }[] = [];
+  let cursor = new Date(monthStart);
+  let week = 1;
+  while (cursor <= monthEnd && week <= 4) {
+    const start = new Date(cursor);
+    const end = new Date(cursor);
+    end.setDate(cursor.getDate() + 6);
+    if (end > monthEnd) { end.setTime(monthEnd.getTime()); }
+    buckets.push({ label: `Wk ${week}`, start, end });
+    cursor.setDate(cursor.getDate() + 7);
+    week++;
   }
   return buckets;
+}
+
+// Builds 12 monthly buckets for the current year
+function buildMonthlyBuckets(): { label: string; start: Date; end: Date }[] {
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const year = new Date().getFullYear();
+  return MONTHS.map((label, m) => ({
+    label,
+    start: new Date(year, m, 1, 0, 0, 0, 0),
+    end: new Date(year, m + 1, 0, 23, 59, 59, 999),
+  }));
 }
 
 type RecentTx = {
@@ -101,25 +132,26 @@ type BudgetAlert = {
   period: string;
 };
 
-type DailyBar = { label: string; amount: number; height: number };
+type ChartBar = { label: string; amount: number; height: number };
+
+const CARD_W = Dimensions.get('window').width - 40; // 20px padding each side
 
 export default function DashboardScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
   const [period, setPeriod] = useState<Period>('Month');
-  const [showHidden, setShowHidden] = useState(false);
-  const [hiddenCount, setHiddenCount] = useState(0);
-  const [netWorth, setNetWorth] = useState(0);
-  const [assets, setAssets] = useState(0);
-  const [liabilities, setLiabilities] = useState(0);
+  const [runningBalance, setRunningBalance] = useState(0);
+  const [totalBalance, setTotalBalance] = useState(0);
+  const [custodyBalance, setCustodyBalance] = useState(0);
   const [income, setIncome] = useState(0);
   const [expense, setExpense] = useState(0);
   const [recentTx, setRecentTx] = useState<RecentTx[]>([]);
   const [catBreakdown, setCatBreakdown] = useState<CatItem[]>([]);
   const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlert[]>([]);
-  const [dailyBars, setDailyBars] = useState<DailyBar[]>([]);
+  const [chartBars, setChartBars] = useState<ChartBar[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const balanceScrollRef = useRef<ScrollView>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -128,19 +160,22 @@ export default function DashboardScreen() {
     const db = getDb();
     const { start, end } = getPeriodRange(period);
 
-    // --- Net worth ---
+    // --- Balances ---
     const accs = await db
       .select({ balance: accounts.balance, isExcluded: accounts.isExcluded })
       .from(accounts)
       .where(eq(accounts.isArchived, false));
-    const hidden = accs.filter((a) => a.isExcluded).length;
-    setHiddenCount(hidden);
-    const visibleAccs = showHidden ? accs : accs.filter((a) => !a.isExcluded);
-    const totalAssets = visibleAccs.filter((a) => a.balance >= 0).reduce((s, a) => s + a.balance, 0);
-    const totalLiab = visibleAccs.filter((a) => a.balance < 0).reduce((s, a) => s + Math.abs(a.balance), 0);
-    setAssets(totalAssets);
-    setLiabilities(totalLiab);
-    setNetWorth(totalAssets - totalLiab);
+    setRunningBalance(accs.filter((a) => !a.isExcluded).reduce((s, a) => s + a.balance, 0));
+    setTotalBalance(accs.reduce((s, a) => s + a.balance, 0));
+
+    // --- Custody balance (net outflows tagged as custody) ---
+    const custodyTx = await db
+      .select({ type: transactions.type, amount: transactions.amount })
+      .from(transactions)
+      .where(isNotNull(transactions.custodyPersonId));
+    const custOut = custodyTx.filter((tx) => tx.type === 'expense').reduce((s, tx) => s + tx.amount, 0);
+    const custIn = custodyTx.filter((tx) => tx.type === 'income').reduce((s, tx) => s + tx.amount, 0);
+    setCustodyBalance(custOut - custIn);
 
     // --- Period transactions ---
     const periodTx = await db
@@ -179,34 +214,33 @@ export default function DashboardScreen() {
       setCatBreakdown([]);
     }
 
-    // --- 7-day spending trend ---
-    const buckets = buildDailyBuckets();
-    const weekStart = new Date(buckets[0].date);
-    const weekEnd = new Date();
-    const weekTx = await db
+    // --- Spending chart (dynamic per period) ---
+    const buckets = period === 'Week' ? buildDailyBuckets()
+      : period === 'Month' ? buildWeeklyBuckets()
+      : buildMonthlyBuckets();
+    const chartStart = buckets[0].start;
+    const chartEnd = buckets[buckets.length - 1].end;
+    const chartTx = await db
       .select({ amount: transactions.amount, date: transactions.date })
       .from(transactions)
       .where(and(
         eq(transactions.type, 'expense'),
-        gte(transactions.date, weekStart),
-        lte(transactions.date, weekEnd),
+        gte(transactions.date, chartStart),
+        lte(transactions.date, chartEnd),
       ));
-
-    const dailyAmounts = buckets.map((b) => {
-      const dayEnd = new Date(b.date);
-      dayEnd.setHours(23, 59, 59, 999);
-      const amt = weekTx
+    const bucketAmts = buckets.map((b) => {
+      const amt = chartTx
         .filter((tx) => {
-          const d = tx.date instanceof Date ? tx.date : new Date(tx.date);
-          return d >= b.date && d <= dayEnd;
+          const d = tx.date instanceof Date ? tx.date : new Date(tx.date as any);
+          return d >= b.start && d <= b.end;
         })
         .reduce((s, tx) => s + tx.amount, 0);
       return { label: b.label, amount: amt };
     });
-    const maxAmt = Math.max(...dailyAmounts.map((d) => d.amount), 1);
-    setDailyBars(dailyAmounts.map((d) => ({
-      ...d,
-      height: Math.max(4, Math.round((d.amount / maxAmt) * 80)),
+    const maxAmt = Math.max(...bucketAmts.map((b) => b.amount), 1);
+    setChartBars(bucketAmts.map((b) => ({
+      ...b,
+      height: Math.max(4, Math.round((b.amount / maxAmt) * 80)),
     })));
 
     // --- Budget alerts ---
@@ -276,11 +310,12 @@ export default function DashboardScreen() {
     } finally {
       setLoading(false);
     }
-  }, [period, showHidden]);
+  }, [period]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
   const savingsRate = income > 0 ? Math.round(((income - expense) / income) * 100) : null;
+  const chartLabel = period === 'Week' ? '7-Day Spending' : period === 'Month' ? '4-Week Spending' : 'Monthly Spending';
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
@@ -317,28 +352,48 @@ export default function DashboardScreen() {
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
 
-          {/* Net Worth Card */}
-          <View style={[styles.netWorthCard, { backgroundColor: Colors.primary }]}>
-            <Text style={styles.netWorthLabel}>Net Worth</Text>
-            <Text style={styles.netWorthAmount}>{fmt(netWorth)}</Text>
-            {hiddenCount > 0 && (
-              <TouchableOpacity onPress={() => setShowHidden((v) => !v)} style={styles.hiddenToggle}>
-                <Text style={styles.hiddenToggleText}>
-                  {showHidden ? `Showing all accounts ` : `+${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden `}{showHidden ? <ChevronUp color="#fff" size={13} /> : <ChevronDown color="#fff" size={13} />}
-                </Text>
-              </TouchableOpacity>
-            )}
-            <View style={styles.netWorthRow}>
-              <View style={styles.netWorthItem}>
-                <Text style={styles.netWorthItemLabel}><TrendingUp color="#fff" size={13} strokeWidth={2} /> Assets</Text>
-                <Text style={styles.netWorthItemValue}>{fmt(assets)}</Text>
-              </View>
-              <View style={styles.netWorthDivider} />
-              <View style={styles.netWorthItem}>
-                <Text style={styles.netWorthItemLabel}><TrendingDown color="#fff" size={13} strokeWidth={2} /> Liabilities</Text>
-                <Text style={styles.netWorthItemValue}>{fmt(liabilities)}</Text>
+          {/* Swipeable Balance Cards */}
+          <ScrollView
+            ref={balanceScrollRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            style={{ marginBottom: 6 }}
+            snapToInterval={CARD_W + 12}
+            decelerationRate="fast"
+            contentContainerStyle={{ gap: 12 }}
+          >
+            {/* Page 1: Running Balance (excluded accounts hidden) */}
+            <View style={[styles.balanceCard, { backgroundColor: Colors.primary, width: CARD_W }]}>
+              <Text style={styles.balCardLabel}>Running Balance</Text>
+              <Text style={styles.balCardAmount}>{fmt(runningBalance)}</Text>
+              <Text style={styles.balCardHint}>Swipe for total ›</Text>
+              {custodyBalance > 0 && (
+                <View style={styles.custodyRow}>
+                  <Users color="rgba(255,255,255,0.7)" size={13} strokeWidth={2} />
+                  <Text style={styles.custodyText}>Custody: {fmt(custodyBalance)}</Text>
+                </View>
+              )}
+            </View>
+            {/* Page 2: Total Balance (all accounts) */}
+            <View style={[styles.balanceCard, { backgroundColor: '#1A1A2E', width: CARD_W }]}>
+              <Text style={styles.balCardLabel}>Total Balance</Text>
+              <Text style={styles.balCardAmount}>{fmt(totalBalance)}</Text>
+              <Text style={styles.balCardHint}>All accounts including excluded</Text>
+              <View style={styles.balTotalRow}>
+                <View style={styles.balTotalItem}>
+                  <TrendingUp color="rgba(255,255,255,0.7)" size={13} strokeWidth={2} />
+                  <Text style={styles.balTotalLabel}>
+                    Assets  {fmt(Math.max(0, totalBalance))}
+                  </Text>
+                </View>
               </View>
             </View>
+          </ScrollView>
+          {/* Dot indicators */}
+          <View style={styles.dotRow}>
+            <View style={[styles.dot, { backgroundColor: Colors.primary }]} />
+            <View style={[styles.dot, { backgroundColor: t.border }]} />
           </View>
 
           {/* Period Selector */}
@@ -390,12 +445,12 @@ export default function DashboardScreen() {
             </View>
           )}
 
-          {/* 7-Day Spending Trend */}
-          <Text style={[styles.sectionTitle, { color: t.text }]}>7-Day Spending</Text>
+          {/* Spending Trend — dynamic per period */}
+          <Text style={[styles.sectionTitle, { color: t.text }]}>{chartLabel}</Text>
           <View style={[styles.chartCard, { backgroundColor: t.card, borderColor: t.border }]}>
             <View style={styles.barsRow}>
-              {dailyBars.map((bar, i) => {
-                const isToday = bar.label === 'Today';
+              {chartBars.map((bar, i) => {
+                const isLast = i === chartBars.length - 1;
                 return (
                   <View key={i} style={styles.barCol}>
                     <Text style={[styles.barAmount, { color: bar.amount > 0 ? t.textSecondary : 'transparent' }]}>
@@ -406,11 +461,11 @@ export default function DashboardScreen() {
                         styles.bar,
                         {
                           height: bar.height,
-                          backgroundColor: isToday ? Colors.primary : Colors.expense + '88',
+                          backgroundColor: isLast ? Colors.primary : Colors.expense + '88',
                         },
                       ]} />
                     </View>
-                    <Text style={[styles.barLabel, { color: isToday ? Colors.primary : t.textMuted, fontWeight: isToday ? '700' : '400' }]}>
+                    <Text style={[styles.barLabel, { color: isLast ? Colors.primary : t.textMuted, fontWeight: isLast ? '700' : '400' }]}>
                       {bar.label}
                     </Text>
                   </View>
@@ -551,17 +606,18 @@ const styles = StyleSheet.create({
   errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   scroll: { paddingHorizontal: 20 },
 
-  // Net worth
-  netWorthCard: { borderRadius: 20, padding: 24, marginBottom: 16 },
-  netWorthLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },
-  netWorthAmount: { color: '#fff', fontSize: 36, fontWeight: '700', letterSpacing: -1, marginBottom: 20 },
-  hiddenToggle: { alignSelf: 'flex-start', marginBottom: 12 },
-  hiddenToggleText: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '500' },
-  netWorthRow: { flexDirection: 'row', alignItems: 'center' },
-  netWorthItem: { flex: 1 },
-  netWorthItemLabel: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginBottom: 2 },
-  netWorthItemValue: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  netWorthDivider: { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 16 },
+  // Balance cards
+  balanceCard: { borderRadius: 20, padding: 22, marginTop: 4 },
+  balCardLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },
+  balCardAmount: { color: '#fff', fontSize: 36, fontWeight: '700', letterSpacing: -1, marginBottom: 6 },
+  balCardHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: 10 },
+  custodyRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, alignSelf: 'flex-start' },
+  custodyText: { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '600' },
+  balTotalRow: { flexDirection: 'row', gap: 16, marginTop: 4 },
+  balTotalItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  balTotalLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 12 },
+  dotRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginBottom: 14 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
 
   // Period
   periodRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 16 },
