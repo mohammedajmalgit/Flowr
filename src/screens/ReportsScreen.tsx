@@ -6,7 +6,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  StatusBar,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { BarChart2 } from 'lucide-react-native';
@@ -155,11 +157,19 @@ export default function ReportsScreen() {
   // Render
   // ---------------------------------------------------------------------------
   return (
-    <ScrollView
-      style={[{ flex: 1, backgroundColor: t.bg }]}
-      contentContainerStyle={styles.scroll}
-      showsVerticalScrollIndicator={false}
-    >
+    <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
+      <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
+
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: t.text }]}>Reports</Text>
+        <BarChart2 color={t.textMuted} size={22} strokeWidth={2} />
+      </View>
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
       {/* Range Selector */}
       <View style={[styles.rangeRow, { backgroundColor: t.surface }]}>
         {(['Monthly', 'Yearly'] as ReportRange[]).map((r) => (
@@ -305,11 +315,15 @@ export default function ReportsScreen() {
       )}
 
       <View style={{ height: 32 }} />
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
   scroll: { padding: 20 },
   rangeRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 20 },
   rangeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },

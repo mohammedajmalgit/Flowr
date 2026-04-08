@@ -34,31 +34,11 @@ export function AppNavigator() {
         }}
       >
         <Stack.Screen name="MainTabs" component={TabNavigator} />
-        <Stack.Screen
-          name="Budget"
-          component={BudgetScreen}
-          options={{ headerShown: true, title: 'Budgets', headerBackTitle: '' }}
-        />
-        <Stack.Screen
-          name="Split"
-          component={SplitScreen}
-          options={{ headerShown: true, title: 'Split & Payback', headerBackTitle: '' }}
-        />
-        <Stack.Screen
-          name="Forecast"
-          component={ForecastScreen}
-          options={{ headerShown: true, title: 'Forecast', headerBackTitle: '' }}
-        />
-        <Stack.Screen
-          name="Recurring"
-          component={RecurringScreen}
-          options={{ headerShown: true, title: 'Recurring & EMIs', headerBackTitle: '' }}
-        />
-        <Stack.Screen
-          name="Reports"
-          component={ReportsScreen}
-          options={{ headerShown: true, title: 'Reports', headerBackTitle: '' }}
-        />
+        <Stack.Screen name="Budget" component={BudgetScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Split" component={SplitScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Forecast" component={ForecastScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Recurring" component={RecurringScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Reports" component={ReportsScreen} options={{ headerShown: false }} />
         <Stack.Screen
           name="Categories"
           component={CategoriesScreen}

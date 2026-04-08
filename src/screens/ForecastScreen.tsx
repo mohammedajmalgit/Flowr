@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, ScrollView, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Dimensions, StatusBar } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { TrendingUp, TrendingDown, FileText, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
@@ -248,7 +249,12 @@ export default function ForecastScreen() {
   }
 
   return (
-    <ScrollView style={[{ flex: 1, backgroundColor: t.bg }]} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+    <SafeAreaView style={[{ flex: 1, backgroundColor: t.bg }]} edges={['top']}>
+      <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
+      <View style={styles.screenHeader}>
+        <Text style={[styles.screenTitle, { color: t.text }]}>Forecast</Text>
+      </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
       {/* Summary Banner */}
       <View style={[styles.summaryCard, { backgroundColor: Colors.primary }]}>
         <Text style={styles.summaryLabel}>Monthly Committed Outflows</Text>
@@ -415,11 +421,14 @@ export default function ForecastScreen() {
       </Text>
 
       <View style={{ height: 40 }} />
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  screenHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  screenTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
   scroll: { padding: 20 },
   summaryCard: { borderRadius: 20, padding: 24, marginBottom: 24 },
   summaryLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },

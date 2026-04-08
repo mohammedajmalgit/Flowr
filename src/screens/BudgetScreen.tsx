@@ -11,11 +11,12 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { Target } from 'lucide-react-native';
+import { Target, Plus } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { budgets, categories, transactions } from '../db/schema';
@@ -231,7 +232,19 @@ export default function BudgetScreen() {
   }
 
   return (
-    <View style={[{ flex: 1, backgroundColor: t.bg }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
+      <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
+
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: t.text }]}>Budgets</Text>
+        <TouchableOpacity
+          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          onPress={openAdd}
+        >
+          <Plus color={t.text} size={20} strokeWidth={2.5} />
+        </TouchableOpacity>
+      </View>
+
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
 
         {/* Overview Banner */}
@@ -262,13 +275,6 @@ export default function BudgetScreen() {
           )}
         </View>
 
-        {/* Add button */}
-        <TouchableOpacity
-          style={[styles.addBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
-          onPress={openAdd}
-        >
-          <Text style={{ color: Colors.primary, fontSize: 15, fontWeight: '600' }}>+ Set Budget</Text>
-        </TouchableOpacity>
 
         {/* Empty state */}
         {budgetRows.length === 0 && (
@@ -459,11 +465,15 @@ export default function BudgetScreen() {
           </SafeAreaView>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   scroll: { padding: 20 },
 
   overviewCard: { borderRadius: 20, padding: 24, marginBottom: 16 },
@@ -474,8 +484,6 @@ const styles = StyleSheet.create({
   alertRow: { flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' },
   alertBadge: { backgroundColor: 'rgba(248,113,113,0.2)', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
   alertText: { fontSize: 12, fontWeight: '600' },
-
-  addBtn: { borderRadius: 14, borderWidth: 1.5, paddingVertical: 14, alignItems: 'center', marginBottom: 20 },
 
   emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center', marginBottom: 16 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },

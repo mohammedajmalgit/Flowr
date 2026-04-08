@@ -308,10 +308,10 @@ export default function CustodyScreen() {
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.text }]}>Custody</Text>
         <TouchableOpacity
-          style={[styles.addBtn, { backgroundColor: Colors.primary }]}
+          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
           onPress={openAddModal}
         >
-          <Text style={styles.addBtnText}>+ Entry</Text>
+          <Plus color={t.text} size={20} strokeWidth={2.5} />
         </TouchableOpacity>
       </View>
 
@@ -624,12 +624,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
-  addBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  addBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   scroll: { paddingHorizontal: 20 },
   banner: {
     borderRadius: 20,

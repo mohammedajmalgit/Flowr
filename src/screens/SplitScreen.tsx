@@ -632,13 +632,20 @@ export default function SplitScreen() {
 
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.text }]}>Split & Payback</Text>
-        <TouchableOpacity
-          style={[styles.peopleBtn, { backgroundColor: t.card, borderColor: t.border }]}
-          onPress={openPeopleMgmt}
-        >
-          <Users color={t.textMuted} size={14} style={{ marginRight: 4 }} />
-          <Text style={{ fontSize: 14, color: t.textMuted }}>People</Text>
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+            onPress={openPeopleMgmt}
+          >
+            <Users color={t.text} size={18} strokeWidth={2} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+            onPress={openNewSplit}
+          >
+            <Plus color={t.text} size={20} strokeWidth={2.5} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
@@ -651,19 +658,11 @@ export default function SplitScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity
-          style={[styles.newSplitBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
-          onPress={openNewSplit}
-        >
-          <Plus color={Colors.primary} size={16} style={{ marginRight: 6 }} />
-          <Text style={[styles.newSplitBtnText, { color: Colors.primary }]}>New Split</Text>
-        </TouchableOpacity>
-
         {personRows.length === 0 && (
           <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
             <Users color={t.textMuted} size={36} style={{ marginBottom: 12 }} />
             <Text style={[styles.emptyText, { color: t.textMuted, textAlign: 'center' }]}>
-              No splits yet.{'\n'}Tap "+ New Split" to record a shared expense.
+              No splits yet.{'\n'}Tap + to record a shared expense.
             </Text>
           </View>
         )}
@@ -1263,14 +1262,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
-  peopleBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  headerActions: { flexDirection: 'row', gap: 8 },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   scroll: { paddingHorizontal: 20 },
   banner: { borderRadius: 20, padding: 24, marginBottom: 16 },
   bannerLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },
   bannerAmt: { color: '#fff', fontSize: 36, fontWeight: '700', letterSpacing: -1, marginBottom: 6 },
   bannerSub: { color: 'rgba(255,255,255,0.6)', fontSize: 13 },
-  newSplitBtn: { borderRadius: 14, borderWidth: 1.5, paddingVertical: 14, alignItems: 'center', marginBottom: 20 },
-  newSplitBtnText: { fontSize: 15, fontWeight: '600' },
   emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center' },
   emptyText: { fontSize: 14, lineHeight: 22 },
   personCard: { borderRadius: 16, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },

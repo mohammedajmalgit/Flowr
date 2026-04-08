@@ -12,10 +12,11 @@ import {
   Platform,
   Switch,
   ActivityIndicator,
+  StatusBar,
 } from 'react-native';
 import { DatePickerField } from '../components/DatePickerField';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { RefreshCw, FileText, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react-native';
+import { RefreshCw, FileText, ChevronUp, ChevronDown, ArrowUpDown, Plus } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
@@ -579,7 +580,27 @@ export default function RecurringScreen() {
   const rFormCategories = rForm.type === 'income' ? incomeCategories : expenseCategories;
 
   return (
-    <View style={[{ flex: 1, backgroundColor: t.bg }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
+      <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
+
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: t.text }]}>
+          {activeTab === 'EMIs' ? 'EMIs' : 'Recurring'}
+        </Text>
+        <TouchableOpacity
+          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          onPress={() => {
+            if (activeTab === 'Recurring') {
+              setEditingRId(null); setRForm(emptyRForm()); setShowRForm(true);
+            } else {
+              setEditingEId(null); setEForm(emptyEForm()); setShowEForm(true);
+            }
+          }}
+        >
+          <Plus color={t.text} size={20} strokeWidth={2.5} />
+        </TouchableOpacity>
+      </View>
+
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Tab Switcher */}
         <View style={[styles.tabRow, { backgroundColor: t.surface }]}>
@@ -600,26 +621,6 @@ export default function RecurringScreen() {
             </TouchableOpacity>
           ))}
         </View>
-
-        {/* Add button */}
-        <TouchableOpacity
-          style={[styles.addBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
-          onPress={() => {
-            if (activeTab === 'Recurring') {
-              setEditingRId(null);
-              setRForm(emptyRForm());
-              setShowRForm(true);
-            } else {
-              setEditingEId(null);
-              setEForm(emptyEForm());
-              setShowEForm(true);
-            }
-          }}
-        >
-          <Text style={{ color: Colors.primary, fontSize: 15, fontWeight: '600' }}>
-            + Add {activeTab === 'EMIs' ? 'EMI' : 'Recurring'}
-          </Text>
-        </TouchableOpacity>
 
         {/* ---- Recurring Tab ---- */}
         {activeTab === 'Recurring' && (
@@ -1201,11 +1202,15 @@ export default function RecurringScreen() {
           </SafeAreaView>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   scroll: { padding: 20 },
   tabRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 16 },
   tabBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
