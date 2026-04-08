@@ -175,6 +175,14 @@ export const budgets = sqliteTable('budgets', {
 });
 
 // ---------------------------------------------------------------------------
+// settings  (key-value store for app preferences)
+// ---------------------------------------------------------------------------
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+// ---------------------------------------------------------------------------
 // TypeScript inferred types
 // ---------------------------------------------------------------------------
 export type Account = typeof accounts.$inferSelect;

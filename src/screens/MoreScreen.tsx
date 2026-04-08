@@ -13,39 +13,22 @@ import {
 import {
   Trash2, ChevronRight, Target, Tag, Users, TrendingUp, RefreshCw, BarChart2,
   Settings, Check, Minus, Landmark, ArrowLeftRight, Clock, Scale,
-  type LucideProps,
+  Sun, Moon, Smartphone, Wallet, type LucideProps,
 } from 'lucide-react-native';
 
 type IconComp = React.ComponentType<LucideProps>;
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
+import { useSettings, type ThemePref, type CurrencyFormat } from '../context/SettingsContext';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
 import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets } from '../db/schema';
-import { and, gte, lte } from 'drizzle-orm';
+import { and, gte, lte, eq, asc } from 'drizzle-orm';
 import { seedDefaultCategories } from '../db/seed';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
-
-const MENU_ITEMS: {
-  id: keyof RootStackParamList | null;
-  label: string;
-  desc: string;
-  Icon: IconComp;
-  color: string;
-}[] = [
-  { id: 'Budget', label: 'Budgets', desc: 'Set category limits', Icon: Target, color: '#818CF8' },
-  { id: 'Categories', label: 'Categories', desc: 'Manage income & expense', Icon: Tag, color: '#34D399' },
-  { id: 'Custody', label: 'Custody', desc: 'Track money held for others', Icon: Users, color: '#34D399' },
-  { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', Icon: Scale, color: '#60A5FA' },
-  { id: 'Forecast', label: 'Forecast', desc: '10-year cashflow view', Icon: TrendingUp, color: '#FBBF24' },
-  { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', Icon: RefreshCw, color: '#F87171' },
-  { id: 'Reports', label: 'Reports & Export', desc: 'PDF, CSV exports', Icon: BarChart2, color: '#A78BFA' },
-  { id: null, label: 'Settings', desc: 'Preferences & security', Icon: Settings, color: '#8A8AA0' },
-];
 
 type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody' | 'budgets';
 
@@ -61,12 +44,20 @@ const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; Icon: Icon
   { key: 'budgets', label: 'Budgets', desc: 'Category spending limits', Icon: Target },
 ];
 
+type DbAccount = { id: string; name: string; type: string };
+
 export default function MoreScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
+  const { theme, defaultAccountId, currencyFormat, setSetting } = useSettings();
   const [income, setIncome] = useState(0);
   const [spent, setSpent] = useState(0);
 
+  // Default account picker
+  const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
+  const [showAccPicker, setShowAccPicker] = useState(false);
+
+  // Reset modal
   const [showResetModal, setShowResetModal] = useState(false);
   const [selected, setSelected] = useState<Set<TableKey>>(
     new Set(CLEARABLE_TABLES.map((t) => t.key)),
@@ -79,13 +70,21 @@ export default function MoreScreen() {
     const start = new Date(now.getFullYear(), now.getMonth(), 1);
     const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-    const rows = await db
-      .select({ type: transactions.type, amount: transactions.amount })
-      .from(transactions)
-      .where(and(gte(transactions.date, start), lte(transactions.date, end)));
+    const [rows, accs] = await Promise.all([
+      db
+        .select({ type: transactions.type, amount: transactions.amount })
+        .from(transactions)
+        .where(and(gte(transactions.date, start), lte(transactions.date, end))),
+      db
+        .select({ id: accounts.id, name: accounts.name, type: accounts.type })
+        .from(accounts)
+        .where(eq(accounts.isArchived, false))
+        .orderBy(asc(accounts.createdAt)),
+    ]);
 
     setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
     setSpent(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+    setDbAccounts(accs);
   }, []);
 
   useFocusEffect(useCallback(() => { loadStats(); }, [loadStats]));
@@ -99,25 +98,18 @@ export default function MoreScreen() {
   function toggleTable(key: TableKey) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }
 
   function toggleAll() {
-    if (selected.size === CLEARABLE_TABLES.length) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(CLEARABLE_TABLES.map((t) => t.key)));
-    }
+    if (selected.size === CLEARABLE_TABLES.length) setSelected(new Set());
+    else setSelected(new Set(CLEARABLE_TABLES.map((t) => t.key)));
   }
 
   function openResetModal() {
-    // Reset selection to all checked each time modal opens
     setSelected(new Set(CLEARABLE_TABLES.map((t) => t.key)));
     setShowResetModal(true);
   }
@@ -143,14 +135,11 @@ export default function MoreScreen() {
             try {
               const db = getDb();
               const { sql } = await import('drizzle-orm');
-
-              // Expand selection to include required dependents so FK constraints are never violated.
-              // e.g. deleting 'accounts' requires all account-referencing tables to be cleared first.
               const toDelete = new Set(selected);
 
-              if (toDelete.has('splits'))       toDelete.add('payments');
+              if (toDelete.has('splits')) toDelete.add('payments');
               if (toDelete.has('transactions')) { toDelete.add('payments'); toDelete.add('splits'); }
-              if (toDelete.has('people'))       { toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody'); }
+              if (toDelete.has('people')) { toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody'); }
               if (toDelete.has('accounts')) {
                 toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody');
                 toDelete.add('transactions'); toDelete.add('emis'); toDelete.add('recurring');
@@ -161,25 +150,22 @@ export default function MoreScreen() {
                 toDelete.add('budgets');
               }
 
-              // Delete in strict FK-safe order: dependents first, parents last
-              if (toDelete.has('payments'))     await db.delete(payments);
-              if (toDelete.has('splits'))       await db.delete(splits);
-              if (toDelete.has('custody'))      await db.delete(custodyEntries);
+              if (toDelete.has('payments')) await db.delete(payments);
+              if (toDelete.has('splits')) await db.delete(splits);
+              if (toDelete.has('custody')) await db.delete(custodyEntries);
               if (toDelete.has('transactions')) await db.delete(transactions);
-              if (toDelete.has('emis'))         await db.delete(emis);
-              if (toDelete.has('recurring'))    await db.delete(recurring);
-              if (toDelete.has('budgets'))      await db.delete(budgets);
+              if (toDelete.has('emis')) await db.delete(emis);
+              if (toDelete.has('recurring')) await db.delete(recurring);
+              if (toDelete.has('budgets')) await db.delete(budgets);
 
               if (toDelete.has('accounts')) {
                 await db.delete(accounts);
               } else if (selected.has('transactions')) {
-                // Transactions cleared but accounts kept — reset running balances to opening balance
                 await db.update(accounts).set({ balance: sql`opening_balance` } as any);
               }
 
               if (toDelete.has('categories')) {
                 await db.delete(categories);
-                // Re-seed default categories so the app remains functional
                 await seedDefaultCategories(true);
               }
 
@@ -199,6 +185,14 @@ export default function MoreScreen() {
     );
   }
 
+  const defaultAccName = dbAccounts.find(a => a.id === defaultAccountId)?.name ?? 'None';
+
+  const THEME_OPTIONS: { value: ThemePref; label: string; Icon: IconComp }[] = [
+    { value: 'system', label: 'Auto', Icon: Smartphone },
+    { value: 'light', label: 'Light', Icon: Sun },
+    { value: 'dark', label: 'Dark', Icon: Moon },
+  ];
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: t.bg }]} edges={['top']}>
       <StatusBar barStyle={t.isDark ? 'light-content' : 'dark-content'} />
@@ -208,7 +202,8 @@ export default function MoreScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {/* Quick Stats */}
+
+        {/* ── Stats Card ── */}
         <View style={[styles.statsCard, { backgroundColor: t.card, borderColor: t.border }]}>
           <Text style={[styles.statsTitle, { color: t.textSecondary }]}>This Month at a Glance</Text>
           <View style={styles.statsRow}>
@@ -229,36 +224,165 @@ export default function MoreScreen() {
           </View>
         </View>
 
-        {/* Menu Grid */}
-        <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Features</Text>
-        <View style={styles.grid}>
-          {MENU_ITEMS.map((item) => (
+        {/* ── Analytics ── */}
+        <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Analytics</Text>
+        <View style={styles.featureGrid}>
+          {([
+            { id: 'Budget', label: 'Budgets', desc: 'Category spend limits', Icon: Target, color: '#818CF8' },
+            { id: 'Reports', label: 'Reports', desc: 'Income & expense stats', Icon: BarChart2, color: '#A78BFA' },
+            { id: 'Forecast', label: 'Forecast', desc: '12-month cashflow view', Icon: TrendingUp, color: '#FBBF24' },
+          ] as { id: keyof RootStackParamList; label: string; desc: string; Icon: IconComp; color: string }[]).map(item => (
             <TouchableOpacity
-              key={item.label}
-              style={[styles.menuCard, { backgroundColor: t.card, borderColor: t.border }]}
-              onPress={() => item.id && navigation.navigate(item.id as any)}
+              key={item.id}
+              style={[styles.featureCard, { backgroundColor: t.card, borderColor: t.border }]}
+              onPress={() => navigation.navigate(item.id as any)}
               activeOpacity={0.7}
             >
-              <View style={[styles.menuIcon, { backgroundColor: item.color + '22' }]}>
-                <item.Icon color={item.color} size={24} strokeWidth={2} />
+              <View style={[styles.featureIcon, { backgroundColor: item.color + '22' }]}>
+                <item.Icon color={item.color} size={22} strokeWidth={2} />
               </View>
-              <Text style={[styles.menuLabel, { color: t.text }]}>{item.label}</Text>
-              <Text style={[styles.menuDesc, { color: t.textMuted }]}>{item.desc}</Text>
+              <Text style={[styles.featureLabel, { color: t.text }]}>{item.label}</Text>
+              <Text style={[styles.featureDesc, { color: t.textMuted }]}>{item.desc}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        {/* Danger Zone */}
-        <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Danger Zone</Text>
+        {/* ── Money Tools ── */}
+        <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Money Tools</Text>
+        <View style={styles.featureGrid}>
+          {([
+            { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', Icon: Scale, color: '#60A5FA' },
+            { id: 'Custody', label: 'Custody', desc: 'Money held for others', Icon: Wallet, color: '#34D399' },
+            { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', Icon: RefreshCw, color: '#F87171' },
+          ] as { id: keyof RootStackParamList; label: string; desc: string; Icon: IconComp; color: string }[]).map(item => (
+            <TouchableOpacity
+              key={item.id}
+              style={[styles.featureCard, { backgroundColor: t.card, borderColor: t.border }]}
+              onPress={() => navigation.navigate(item.id as any)}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.featureIcon, { backgroundColor: item.color + '22' }]}>
+                <item.Icon color={item.color} size={22} strokeWidth={2} />
+              </View>
+              <Text style={[styles.featureLabel, { color: t.text }]}>{item.label}</Text>
+              <Text style={[styles.featureDesc, { color: t.textMuted }]}>{item.desc}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* ── Manage ── */}
+        <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Manage</Text>
+        <View style={[styles.listCard, { backgroundColor: t.card, borderColor: t.border }]}>
+          <TouchableOpacity
+            style={styles.listRow}
+            onPress={() => navigation.navigate('Categories')}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.listIcon, { backgroundColor: '#34D39922' }]}>
+              <Tag color="#34D399" size={18} strokeWidth={2} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.listRowLabel, { color: t.text }]}>Categories</Text>
+              <Text style={[styles.listRowDesc, { color: t.textMuted }]}>Manage income & expense categories</Text>
+            </View>
+            <ChevronRight color={t.textMuted} size={18} strokeWidth={2} />
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Settings ── */}
+        <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Settings</Text>
+        <View style={[styles.listCard, { backgroundColor: t.card, borderColor: t.border }]}>
+
+          {/* Appearance */}
+          <View style={[styles.settingRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}>
+            <View style={[styles.listIcon, { backgroundColor: '#818CF822' }]}>
+              <Settings color="#818CF8" size={18} strokeWidth={2} />
+            </View>
+            <Text style={[styles.settingLabel, { color: t.text }]}>Appearance</Text>
+            <View style={[styles.segmentGroup, { backgroundColor: t.surface }]}>
+              {THEME_OPTIONS.map(opt => (
+                <TouchableOpacity
+                  key={opt.value}
+                  style={[
+                    styles.segmentBtn,
+                    theme === opt.value && { backgroundColor: Colors.primary },
+                  ]}
+                  onPress={() => setSetting('theme', opt.value)}
+                >
+                  <opt.Icon
+                    color={theme === opt.value ? '#fff' : t.textSecondary}
+                    size={13}
+                    strokeWidth={2}
+                  />
+                  <Text style={[
+                    styles.segmentText,
+                    { color: theme === opt.value ? '#fff' : t.textSecondary },
+                  ]}>{opt.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Default Account */}
+          <TouchableOpacity
+            style={[styles.settingRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
+            onPress={() => setShowAccPicker(true)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.listIcon, { backgroundColor: '#60A5FA22' }]}>
+              <Landmark color="#60A5FA" size={18} strokeWidth={2} />
+            </View>
+            <Text style={[styles.settingLabel, { color: t.text }]}>Default Account</Text>
+            <View style={styles.settingValueRow}>
+              <Text style={[styles.settingValue, { color: t.textSecondary }]} numberOfLines={1}>
+                {defaultAccName}
+              </Text>
+              <ChevronRight color={t.textMuted} size={16} strokeWidth={2} />
+            </View>
+          </TouchableOpacity>
+
+          {/* Currency Format */}
+          <View style={styles.settingRow}>
+            <View style={[styles.listIcon, { backgroundColor: '#FBBF2422' }]}>
+              <Tag color="#FBBF24" size={18} strokeWidth={2} />
+            </View>
+            <Text style={[styles.settingLabel, { color: t.text }]}>Show Currency As</Text>
+            <View style={[styles.segmentGroup, { backgroundColor: t.surface }]}>
+              {([
+                { value: 'short', label: 'Short' },
+                { value: 'full', label: 'Exact' },
+              ] as { value: CurrencyFormat; label: string }[]).map(opt => (
+                <TouchableOpacity
+                  key={opt.value}
+                  style={[
+                    styles.segmentBtn,
+                    currencyFormat === opt.value && { backgroundColor: Colors.primary },
+                  ]}
+                  onPress={() => setSetting('currencyFormat', opt.value)}
+                >
+                  <Text style={[
+                    styles.segmentText,
+                    { color: currencyFormat === opt.value ? '#fff' : t.textSecondary },
+                  ]}>{opt.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        </View>
+
+        {/* ── Danger Zone ── */}
+        <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Danger Zone</Text>
         <TouchableOpacity
-          style={[styles.resetBtn, { backgroundColor: '#FF3B3022', borderColor: '#FF3B3066' }]}
+          style={[styles.dangerBtn, { backgroundColor: '#FF3B3012', borderColor: '#FF3B3044' }]}
           onPress={openResetModal}
           activeOpacity={0.7}
         >
-          <Trash2 color="#FF3B30" size={20} strokeWidth={2} style={{ marginRight: 12 }} />
+          <View style={[styles.listIcon, { backgroundColor: '#FF3B3022' }]}>
+            <Trash2 color="#FF3B30" size={18} strokeWidth={2} />
+          </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.resetBtnLabel, { color: '#FF3B30' }]}>Reset App Data</Text>
-            <Text style={[styles.resetBtnDesc, { color: t.textMuted }]}>Clear selected tables permanently</Text>
+            <Text style={[styles.listRowLabel, { color: '#FF3B30' }]}>Reset App Data</Text>
+            <Text style={[styles.listRowDesc, { color: t.textMuted }]}>Clear selected tables permanently</Text>
           </View>
           <ChevronRight color="#FF3B30" size={18} strokeWidth={2} />
         </TouchableOpacity>
@@ -272,23 +396,61 @@ export default function MoreScreen() {
         <View style={{ height: 24 }} />
       </ScrollView>
 
-      {/* Reset Modal */}
-      <Modal
-        visible={showResetModal}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setShowResetModal(false)}
-      >
+      {/* ── Default Account Picker ── */}
+      <Modal visible={showAccPicker} animationType="slide" transparent onRequestClose={() => setShowAccPicker(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalSheet, { backgroundColor: t.card }]}>
             <View style={styles.modalHandle} />
+            <Text style={[styles.modalTitle, { color: t.text }]}>Default Account</Text>
+            <Text style={[styles.modalSubtitle, { color: t.textSecondary }]}>
+              Pre-selected when adding a new transaction.
+            </Text>
 
+            <ScrollView style={styles.tableList} showsVerticalScrollIndicator={false}>
+              {/* None option */}
+              <TouchableOpacity
+                style={[styles.accRow, { borderBottomColor: t.border }]}
+                onPress={() => { setSetting('defaultAccountId', null); setShowAccPicker(false); }}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.accName, { color: t.textSecondary }]}>None (use first account)</Text>
+                {defaultAccountId === null && <Check color={Colors.primary} size={18} strokeWidth={2.5} />}
+              </TouchableOpacity>
+
+              {dbAccounts.map(acc => (
+                <TouchableOpacity
+                  key={acc.id}
+                  style={[styles.accRow, { borderBottomColor: t.border }]}
+                  onPress={() => { setSetting('defaultAccountId', acc.id); setShowAccPicker(false); }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.accName, { color: t.text }]}>{acc.name}</Text>
+                  <Text style={[styles.accType, { color: t.textMuted }]}>{acc.type}</Text>
+                  {defaultAccountId === acc.id && <Check color={Colors.primary} size={18} strokeWidth={2.5} />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.cancelBtn, { borderColor: t.border, marginTop: 16 }]}
+              onPress={() => setShowAccPicker(false)}
+            >
+              <Text style={[styles.actionBtnText, { color: t.text }]}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Reset Modal ── */}
+      <Modal visible={showResetModal} animationType="slide" transparent onRequestClose={() => setShowResetModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { backgroundColor: t.card }]}>
+            <View style={styles.modalHandle} />
             <Text style={[styles.modalTitle, { color: t.text }]}>Reset App Data</Text>
             <Text style={[styles.modalSubtitle, { color: t.textSecondary }]}>
               Select the tables you want to clear. All checked data will be permanently deleted.
             </Text>
 
-            {/* Select All toggle */}
             <TouchableOpacity
               style={[styles.selectAllRow, { borderColor: t.border }]}
               onPress={toggleAll}
@@ -299,9 +461,7 @@ export default function MoreScreen() {
                 { borderColor: selected.size === CLEARABLE_TABLES.length ? '#FF3B30' : t.border },
                 selected.size === CLEARABLE_TABLES.length && { backgroundColor: '#FF3B30' },
               ]}>
-                {selected.size === CLEARABLE_TABLES.length && (
-                  <Check color="#fff" size={13} strokeWidth={3} />
-                )}
+                {selected.size === CLEARABLE_TABLES.length && <Check color="#fff" size={13} strokeWidth={3} />}
                 {selected.size > 0 && selected.size < CLEARABLE_TABLES.length && (
                   <Minus color="#FF3B30" size={13} strokeWidth={3} />
                 )}
@@ -369,61 +529,82 @@ export default function MoreScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
+  header: { paddingHorizontal: 20, paddingVertical: 12 },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
   scroll: { paddingHorizontal: 20 },
-  statsCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 24,
-  },
+
+  // Stats
+  statsCard: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 28 },
   statsTitle: { fontSize: 12, marginBottom: 12 },
   statsRow: { flexDirection: 'row', alignItems: 'center' },
   statItem: { flex: 1, alignItems: 'center' },
   statValue: { fontSize: 18, fontWeight: '700', marginBottom: 3 },
   statLabel: { fontSize: 11 },
   statDivider: { width: 1, height: 36 },
-  sectionTitle: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 32 },
-  menuCard: {
-    width: '47.5%',
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
+
+  // Section label
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 10,
   },
-  menuIcon: {
-    width: 48,
-    height: 48,
+
+  // Feature grid (2-col)
+  featureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 28 },
+  featureCard: {
+    width: '47.8%',
     borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+  },
+  featureIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
-  menuLabel: { fontSize: 14, fontWeight: '600', marginBottom: 4 },
-  menuDesc: { fontSize: 12, lineHeight: 16 },
-  resetBtn: {
+  featureLabel: { fontSize: 13, fontWeight: '600', marginBottom: 3 },
+  featureDesc: { fontSize: 11, lineHeight: 15 },
+
+  // List card (Manage + Settings)
+  listCard: { borderRadius: 14, borderWidth: 1, overflow: 'hidden', marginBottom: 28 },
+  listRow: { flexDirection: 'row', alignItems: 'center', padding: 14, gap: 12 },
+  listIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  listRowLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
+  listRowDesc: { fontSize: 12 },
+
+  // Settings rows
+  settingRow: { flexDirection: 'row', alignItems: 'center', padding: 14, gap: 12 },
+  settingLabel: { fontSize: 14, fontWeight: '500', flex: 1 },
+  settingValueRow: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 130 },
+  settingValue: { fontSize: 13, flex: 1, textAlign: 'right' },
+
+  // Segment controls
+  segmentGroup: { flexDirection: 'row', borderRadius: 8, padding: 2, gap: 2 },
+  segmentBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6, gap: 4 },
+  segmentText: { fontSize: 12, fontWeight: '600' },
+
+  // Danger zone
+  dangerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 14,
     borderWidth: 1,
-    padding: 16,
-    marginBottom: 32,
+    padding: 14,
+    marginBottom: 28,
+    gap: 12,
   },
-  resetBtnLabel: { fontSize: 14, fontWeight: '600', marginBottom: 2 },
-  resetBtnDesc: { fontSize: 12 },
+
   appInfo: { borderTopWidth: 1, paddingTop: 20, alignItems: 'center' },
   appName: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
   appVersion: { fontSize: 12 },
-  // Modal
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
+
+  // Modal shared
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
   modalSheet: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
@@ -432,16 +613,22 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     maxHeight: '85%',
   },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#8A8AA044',
-    alignSelf: 'center',
-    marginBottom: 20,
-  },
+  modalHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#8A8AA044', alignSelf: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: 6 },
   modalSubtitle: { fontSize: 13, lineHeight: 18, marginBottom: 16 },
+
+  // Account picker
+  accRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  accName: { flex: 1, fontSize: 14, fontWeight: '500' },
+  accType: { fontSize: 12, textTransform: 'capitalize' },
+
+  // Reset modal
   selectAllRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -469,18 +656,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
-  },
-  actionBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  modalActions: { flexDirection: 'row', gap: 12, marginTop: 20 },
+  actionBtn: { flex: 1, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   cancelBtn: { borderWidth: 1 },
   deleteBtn: { backgroundColor: '#FF3B30' },
   actionBtnText: { fontSize: 15, fontWeight: '600' },

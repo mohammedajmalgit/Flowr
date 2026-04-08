@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import {
 import { Plus, EyeOff, Landmark, ArrowLeftRight, ChevronUp, ChevronDown } from 'lucide-react-native';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts, custodyEntries } from '../db/schema';
@@ -141,9 +141,7 @@ export default function AccountsScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
+  useFocusEffect(useCallback(() => { loadAccounts(); }, [loadAccounts]));
 
   const openAdd = () => {
     setEditingId(null);

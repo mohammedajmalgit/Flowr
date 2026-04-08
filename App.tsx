@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Image, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppNavigator } from './src/navigation/AppNavigator';
+import { SettingsProvider } from './src/context/SettingsContext';
 import { initDb } from './src/db/client';
 import { seedDefaultCategories } from './src/db/seed';
 import { Colors } from './src/theme';
@@ -36,7 +37,9 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <AppNavigator />
+      <SettingsProvider>
+        <AppNavigator />
+      </SettingsProvider>
     </SafeAreaProvider>
   );
 }

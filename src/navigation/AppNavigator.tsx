@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { useColorScheme } from 'react-native';
 import { NavigationContainer, DarkTheme, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -13,12 +13,14 @@ import ReportsScreen from '../screens/ReportsScreen';
 import CategoriesScreen from '../screens/CategoriesScreen';
 import CustodyScreen from '../screens/CustodyScreen';
 import { Colors } from '../theme';
+import { SettingsContext } from '../context/SettingsContext';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export function AppNavigator() {
   const scheme = useColorScheme() ?? 'light';
-  const isDark = scheme === 'dark';
+  const { theme } = useContext(SettingsContext);
+  const isDark = theme === 'system' ? scheme === 'dark' : theme === 'dark';
   const t = isDark ? Colors.dark : Colors.light;
 
   const navTheme = isDark

@@ -159,4 +159,7 @@ FOREIGN KEY (\`category_id\`) REFERENCES \`categories\`(\`id\`) ON UPDATE no act
   `UPDATE \`accounts\` SET \`icon\` = 'banknote' WHERE \`type\` = 'cash'`,
   `UPDATE \`accounts\` SET \`icon\` = 'smartphone' WHERE \`type\` = 'wallet'`,
   `UPDATE \`accounts\` SET \`icon\` = 'credit-card' WHERE \`type\` = 'credit'`,
+
+  // 0009 — app settings key-value table
+  `CREATE TABLE \`settings\` (\`key\` text PRIMARY KEY NOT NULL, \`value\` text NOT NULL)`,
 ];

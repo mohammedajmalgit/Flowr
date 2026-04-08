@@ -20,6 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
+import { useSettings } from '../context/SettingsContext';
 import { getDb } from '../db/client';
 import { accounts, transactions, categories, people, splits } from '../db/schema';
 import { eq, and, asc } from 'drizzle-orm';
@@ -51,6 +52,7 @@ function fmtBalance(n: number): string {
 
 export default function AddTransactionScreen() {
   const t = useTheme();
+  const { defaultAccountId } = useSettings();
   const navigation = useNavigation<Nav>();
   const route = useRoute();
 
@@ -161,7 +163,8 @@ export default function AddTransactionScreen() {
             .orderBy(asc(categories.sortOrder));
           setDbCategories(cats);
 
-          if (accs.length > 0) setAccountId(accs[0].id);
+          const preferred = defaultAccountId ? accs.find(a => a.id === defaultAccountId) : null;
+          setAccountId(preferred?.id ?? accs[0]?.id ?? null);
         }
       };
       load();
