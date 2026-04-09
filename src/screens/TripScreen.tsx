@@ -107,8 +107,16 @@ export default function TripScreen() {
 
     setAllPeople(allPeopleRows);
 
+    // Silently remove stale tripParticipant rows that reference deleted people
+    const validPersonIds = new Set(allPeopleRows.map(p => p.id));
+    const ghostParticipants = allParticipants.filter(p => !validPersonIds.has(p.personId));
+    for (const ghost of ghostParticipants) {
+      await db.delete(tripParticipants).where(eq(tripParticipants.id, ghost.id));
+    }
+    const cleanParticipants = allParticipants.filter(p => validPersonIds.has(p.personId));
+
     const rows: TripRow[] = allTrips.map(trip => {
-      const memberIds = allParticipants.filter(p => p.tripId === trip.id).map(p => p.personId);
+      const memberIds = cleanParticipants.filter(p => p.tripId === trip.id).map(p => p.personId);
       const members = memberIds
         .map(id => allPeopleRows.find(p => p.id === id))
         .filter(Boolean) as { id: string; name: string }[];

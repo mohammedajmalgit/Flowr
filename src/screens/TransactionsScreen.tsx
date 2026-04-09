@@ -260,12 +260,28 @@ export default function TransactionsScreen() {
   }
 
   const deleteTx = useCallback(async (tx: TxRow) => {
-    Alert.alert('Delete Transaction', 'Delete this transaction? The account balance will be reversed.', [
+    const db = getDb();
+    // Check for split payment history before showing the alert
+    const txSplits = await db.select({ id: splits.id }).from(splits).where(eq(splits.transactionId, tx.id));
+    const splitIds = txSplits.map(s => s.id);
+    let hasPayments = false;
+    for (const sid of splitIds) {
+      const pmts = await db.select({ id: payments.id }).from(payments).where(eq(payments.splitId, sid)).limit(1);
+      if (pmts.length > 0) { hasPayments = true; break; }
+    }
+
+    const title = 'Delete Transaction';
+    const message = hasPayments
+      ? 'This transaction has recorded paybacks from a split. Deleting it will permanently erase that settlement history. Delete anyway?'
+      : splitIds.length > 0
+      ? 'This transaction has a split attached. Deleting it will also remove the split record. Continue?'
+      : 'Delete this transaction? The account balance will be reversed.';
+
+    Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
         onPress: async () => {
-          const db = getDb();
           const now = new Date();
           if (tx.type === 'expense') {
             await db.update(accounts).set({ balance: sql`balance + ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
@@ -275,12 +291,11 @@ export default function TransactionsScreen() {
             await db.update(accounts).set({ balance: sql`balance + ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.accountId));
             await db.update(accounts).set({ balance: sql`balance - ${tx.amount}`, updatedAt: now }).where(eq(accounts.id, tx.toAccountId));
           }
-          // Cascade: delete payments → splits → transaction (FK order)
-          const txSplits = await db.select({ id: splits.id }).from(splits).where(eq(splits.transactionId, tx.id));
-          for (const s of txSplits) {
-            await db.delete(payments).where(eq(payments.splitId, s.id));
+          // Cascade: payments → splits → transaction (FK-safe order)
+          for (const sid of splitIds) {
+            await db.delete(payments).where(eq(payments.splitId, sid));
           }
-          await db.delete(splits).where(eq(splits.transactionId, tx.id));
+          if (splitIds.length > 0) await db.delete(splits).where(eq(splits.transactionId, tx.id));
           await db.delete(transactions).where(eq(transactions.id, tx.id));
           loadData();
         },

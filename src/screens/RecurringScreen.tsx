@@ -373,6 +373,10 @@ export default function RecurringScreen() {
     if (!rForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
     const startDate = rForm.startDate;
     const endDate = rForm.endDate;
+    if (endDate && endDate <= startDate) {
+      Alert.alert('Invalid dates', 'End date must be after start date.');
+      return;
+    }
 
     const nextDue = editingRId
       ? (recurringList.find((r) => r.id === editingRId)?.nextDue ?? startDate)

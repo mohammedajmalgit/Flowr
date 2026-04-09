@@ -18,7 +18,7 @@ import { CategoryIcon, CATEGORY_ICON_LIST } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { categories, transactions } from '../db/schema';
+import { categories, transactions, budgets } from '../db/schema';
 import type { Category } from '../db/schema';
 import { eq, and, asc } from 'drizzle-orm';
 
@@ -125,19 +125,25 @@ export default function CategoriesScreen() {
 
   const confirmDelete = async (cat: Category) => {
     const db = getDb();
-    const used = await db
-      .select({ id: transactions.id })
-      .from(transactions)
-      .where(eq(transactions.categoryId, cat.id))
-      .limit(1);
+    const [used, linkedBudgets] = await Promise.all([
+      db.select({ id: transactions.id }).from(transactions).where(eq(transactions.categoryId, cat.id)).limit(1),
+      db.select({ id: budgets.id }).from(budgets).where(eq(budgets.categoryId, cat.id)),
+    ]);
 
     const hasTransactions = used.length > 0;
+    const hasBudget = linkedBudgets.length > 0;
+
     const title = 'Delete Category';
-    const message = hasTransactions
-      ? `"${cat.name}" is used by existing transactions. Deleting it will leave those transactions uncategorized. Continue?`
-      : cat.isDefault
-      ? `"${cat.name}" is a default category. Deleting it will leave any linked transactions uncategorized. Continue?`
-      : `Delete "${cat.name}"?`;
+    let message = `Delete "${cat.name}"?`;
+    if (hasTransactions && hasBudget) {
+      message = `"${cat.name}" has existing transactions and a budget attached. Deleting will uncategorize those transactions and remove the budget. Continue?`;
+    } else if (hasTransactions) {
+      message = `"${cat.name}" is used by existing transactions. Deleting it will leave those transactions uncategorized. Continue?`;
+    } else if (hasBudget) {
+      message = `"${cat.name}" has a budget attached. Deleting the category will also delete its budget. Continue?`;
+    } else if (cat.isDefault) {
+      message = `"${cat.name}" is a default category. Deleting it will leave any linked transactions uncategorized. Continue?`;
+    }
 
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
@@ -145,6 +151,10 @@ export default function CategoriesScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          // Delete budget first (FK dependency), then category
+          if (hasBudget) {
+            await db.delete(budgets).where(eq(budgets.categoryId, cat.id));
+          }
           await db.delete(categories).where(eq(categories.id, cat.id));
           loadCategories();
         },

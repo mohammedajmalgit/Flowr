@@ -214,7 +214,7 @@ export default function BudgetScreen() {
   const totalBudget = budgetRows.reduce((s, r) => s + r.amount, 0);
   const totalSpent = budgetRows.reduce((s, r) => s + r.spent, 0);
   const overCount = budgetRows.filter((r) => r.spent > r.amount).length;
-  const warnCount = budgetRows.filter((r) => !r.spent || (r.spent / r.amount) < 1 && (r.spent / r.amount) >= 0.8).length;
+  const warnCount = budgetRows.filter((r) => r.spent > 0 && (r.spent / r.amount) >= 0.8 && (r.spent / r.amount) < 1).length;
 
   // Categories not yet budgeted
   const budgetedCatIds = new Set(budgetRows.map((r) => r.categoryId));

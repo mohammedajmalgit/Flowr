@@ -24,13 +24,13 @@ import { useTheme, Colors } from '../theme';
 import { useSettings, type ThemePref, type CurrencyFormat } from '../context/SettingsContext';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
-import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets } from '../db/schema';
+import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets, trips, tripParticipants } from '../db/schema';
 import { and, gte, lte, eq, asc } from 'drizzle-orm';
 import { seedDefaultCategories } from '../db/seed';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody' | 'budgets';
+type TableKey = 'transactions' | 'accounts' | 'categories' | 'emis' | 'splits' | 'payments' | 'people' | 'recurring' | 'custody' | 'budgets' | 'trips';
 
 const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; Icon: IconComp }[] = [
   { key: 'transactions', label: 'Transactions', desc: 'All income, expense & transfers', Icon: ArrowLeftRight },
@@ -40,6 +40,7 @@ const CLEARABLE_TABLES: { key: TableKey; label: string; desc: string; Icon: Icon
   { key: 'splits', label: 'Splits & Payments', desc: 'Shared expense records', Icon: Scale },
   { key: 'custody', label: 'Custody', desc: 'Money held on behalf of others', Icon: Users },
   { key: 'people', label: 'People', desc: 'Contacts used for splits & custody', Icon: Users },
+  { key: 'trips', label: 'Trips', desc: 'Trip records and participant links', Icon: Scale },
   { key: 'recurring', label: 'Recurring', desc: 'Scheduled auto-entries', Icon: RefreshCw },
   { key: 'budgets', label: 'Budgets', desc: 'Category spending limits', Icon: Target },
 ];
@@ -139,7 +140,12 @@ export default function MoreScreen() {
 
               if (toDelete.has('splits')) toDelete.add('payments');
               if (toDelete.has('transactions')) { toDelete.add('payments'); toDelete.add('splits'); }
-              if (toDelete.has('people')) { toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody'); }
+              // people → cascade to payments, splits, custody, and trip_participants
+              if (toDelete.has('people')) {
+                toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody');
+                toDelete.add('trips'); // trip_participants reference people
+              }
+              // trips → cascade to trip_participants (handled inline below)
               if (toDelete.has('accounts')) {
                 toDelete.add('payments'); toDelete.add('splits'); toDelete.add('custody');
                 toDelete.add('transactions'); toDelete.add('emis'); toDelete.add('recurring');
@@ -150,6 +156,7 @@ export default function MoreScreen() {
                 toDelete.add('budgets');
               }
 
+              // Delete in FK-safe order: most-dependent first
               if (toDelete.has('payments')) await db.delete(payments);
               if (toDelete.has('splits')) await db.delete(splits);
               if (toDelete.has('custody')) await db.delete(custodyEntries);
@@ -157,6 +164,11 @@ export default function MoreScreen() {
               if (toDelete.has('emis')) await db.delete(emis);
               if (toDelete.has('recurring')) await db.delete(recurring);
               if (toDelete.has('budgets')) await db.delete(budgets);
+              // trips: delete participants first (FK → people + trips), then trips
+              if (toDelete.has('trips')) {
+                await db.delete(tripParticipants);
+                await db.delete(trips);
+              }
 
               if (toDelete.has('accounts')) {
                 await db.delete(accounts);

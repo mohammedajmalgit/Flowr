@@ -321,6 +321,13 @@ export default function AddTransactionScreen() {
         : null;
 
       if (editTx) {
+        // Re-validate transfer accounts on edit
+        if (type === 'transfer' && toAccountId && toAccountId === accountId) {
+          Alert.alert('Invalid', 'Source and destination accounts must be different.');
+          setIsSaving(false);
+          return;
+        }
+
         // 1. Reverse old balance effects
         const oldType = editTx.type as TxType;
         const oldAmt = editTx.amount;
