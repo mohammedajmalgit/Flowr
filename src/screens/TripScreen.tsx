@@ -56,9 +56,11 @@ function genId(prefix = 'trip'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
 function fmt(n: number): string {
-  if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
-  if (n >= 1000) return `₹${(n / 1000).toFixed(1)}K`;
-  return `₹${Math.round(n)}`;
+  const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
+  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 function fmtDate(d: Date): string {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -228,9 +230,13 @@ export default function TripScreen() {
   }
 
   async function toggleTripActive(trip: TripRow) {
-    const db = getDb();
-    await db.update(trips).set({ isActive: !trip.isActive }).where(eq(trips.id, trip.id));
-    loadData();
+    try {
+      const db = getDb();
+      await db.update(trips).set({ isActive: !trip.isActive }).where(eq(trips.id, trip.id));
+      loadData();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to update trip.');
+    }
   }
 
   async function deleteTrip(trip: TripRow) {
@@ -238,13 +244,17 @@ export default function TripScreen() {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive', onPress: async () => {
-          const db = getDb();
-          // Unlink transactions
-          await db.update(transactions).set({ tripId: null } as any).where(eq(transactions.tripId as any, trip.id));
-          await db.delete(tripParticipants).where(eq(tripParticipants.tripId, trip.id));
-          await db.delete(trips).where(eq(trips.id, trip.id));
-          if (expandedId === trip.id) { setExpandedId(null); setExpandedTxs([]); }
-          loadData();
+          try {
+            const db = getDb();
+            // Unlink transactions
+            await db.update(transactions).set({ tripId: null } as any).where(eq(transactions.tripId as any, trip.id));
+            await db.delete(tripParticipants).where(eq(tripParticipants.tripId, trip.id));
+            await db.delete(trips).where(eq(trips.id, trip.id));
+            if (expandedId === trip.id) { setExpandedId(null); setExpandedTxs([]); }
+            loadData();
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to delete trip.');
+          }
         },
       },
     ]);

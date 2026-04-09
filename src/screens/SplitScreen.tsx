@@ -65,9 +65,10 @@ function genId(prefix: string): string {
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 function fmtFull(n: number): string {
@@ -622,6 +623,8 @@ export default function SplitScreen() {
   const nsYourShare = nsEqualSplit
     ? nsTotal_n - nsEachShare * nValidParticipants
     : Math.max(0, nsTotal_n - nsCustomSumTheirs);
+  // Real-time validation: custom shares must not meet or exceed the total
+  const nsSharesExceedTotal = !nsEqualSplit && nsTotal_n > 0 && nsCustomSumTheirs >= nsTotal_n;
 
   // ---------------------------------------------------------------------------
   // Render
@@ -1034,11 +1037,13 @@ export default function SplitScreen() {
                         <Text style={{ color: Colors.income, fontWeight: '700' }}>{fmtFull(nsEachShare)}</Text>
                       </Text>
                     ) : (
-                      <Text style={[styles.equalSplitHintText, { color: t.textMuted }]}>
+                      <Text style={[styles.equalSplitHintText, { color: nsSharesExceedTotal ? Colors.expense : t.textMuted }]}>
                         Their total:{' '}
-                        <Text style={{ color: Colors.income, fontWeight: '700' }}>{fmtFull(nsCustomSumTheirs)}</Text>
-                        {'  ·  '}All shares must sum to{' '}
-                        <Text style={{ color: t.text, fontWeight: '600' }}>{fmtFull(nsTotal_n)}</Text>
+                        <Text style={{ color: nsSharesExceedTotal ? Colors.expense : Colors.income, fontWeight: '700' }}>{fmtFull(nsCustomSumTheirs)}</Text>
+                        {nsSharesExceedTotal
+                          ? ' exceeds the total — reduce shares.'
+                          : <>{'  ·  '}All shares must sum to{' '}<Text style={{ color: t.text, fontWeight: '600' }}>{fmtFull(nsTotal_n)}</Text></>
+                        }
                       </Text>
                     )}
                   </View>
@@ -1084,8 +1089,9 @@ export default function SplitScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.saveBtn, { backgroundColor: Colors.primary, opacity: nsSaving ? 0.7 : 1, marginTop: 16 }]}
+                  style={[styles.saveBtn, { backgroundColor: Colors.primary, opacity: (nsSaving || nsSharesExceedTotal) ? 0.5 : 1, marginTop: 16 }]}
                   onPress={handleSaveNewSplit}
+                  disabled={nsSaving || nsSharesExceedTotal}
                   disabled={nsSaving}
                 >
                   <Text style={styles.saveBtnText}>{nsSaving ? 'Saving…' : 'Save Split'}</Text>

@@ -19,8 +19,8 @@ import { DatePickerField } from '../components/DatePickerField';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { people, custodyEntries, accounts } from '../db/schema';
-import { eq, desc, asc } from 'drizzle-orm';
+import { people, custodyEntries, accounts, transactions } from '../db/schema';
+import { eq, desc, asc, isNotNull } from 'drizzle-orm';
 
 type EntryMode = 'received' | 'returned';
 
@@ -40,15 +40,17 @@ type EntryRow = {
   amount: number;
   date: Date;
   notes: string | null;
+  source?: 'ledger' | 'transaction'; // 'transaction' = custody-tagged expense
 };
 
 type DbAccount = { id: string; name: string; icon: string };
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 function fmtFull(n: number): string {
@@ -112,13 +114,25 @@ export default function CustodyScreen() {
   const loadData = useCallback(async () => {
     const db = getDb();
 
-    const [allPeople, allEntries, accs] = await Promise.all([
+    const [allPeople, allEntries, accs, custodyTx] = await Promise.all([
       db.select().from(people).orderBy(asc(people.name)),
       db.select().from(custodyEntries).orderBy(desc(custodyEntries.date)),
       db.select({ id: accounts.id, name: accounts.name, icon: accounts.icon })
         .from(accounts)
         .where(eq(accounts.isArchived, false))
         .orderBy(asc(accounts.createdAt)),
+      // Custody-tagged expense transactions (money spent on behalf of person)
+      db.select({
+        id: transactions.id,
+        custodyPersonId: transactions.custodyPersonId,
+        accountId: transactions.accountId,
+        amount: transactions.amount,
+        date: transactions.date,
+        notes: transactions.notes,
+      })
+        .from(transactions)
+        .where(isNotNull(transactions.custodyPersonId))
+        .orderBy(desc(transactions.date)),
     ]);
 
     setDbAccounts(accs);
@@ -126,18 +140,32 @@ export default function CustodyScreen() {
       setSelectedAccountId(accs[0].id);
     }
 
-    // Compute per-person balance & last entry
+    // Compute per-person balance & last entry (ledger entries + custody-tagged transactions)
     const personMap = new Map<string, { balance: number; lastDate: Date | null; lastMode: EntryMode | null }>();
     for (const p of allPeople) {
       personMap.set(p.id, { balance: 0, lastDate: null, lastMode: null });
     }
+    // Process ledger entries
     for (const e of allEntries) {
       const row = personMap.get(e.personId);
       if (row) {
         row.balance += e.amount;
         if (row.lastDate === null) {
-          row.lastDate = e.date;
+          row.lastDate = e.date instanceof Date ? e.date : new Date(e.date as any);
           row.lastMode = e.amount >= 0 ? 'received' : 'returned';
+        }
+      }
+    }
+    // Process custody-tagged transactions (positive = person owes user)
+    for (const tx of custodyTx) {
+      if (!tx.custodyPersonId) continue;
+      const row = personMap.get(tx.custodyPersonId);
+      if (row) {
+        const txDate = tx.date instanceof Date ? tx.date : new Date(tx.date as any);
+        row.balance += tx.amount; // expense paid for person = they owe user
+        if (row.lastDate === null || txDate > row.lastDate) {
+          row.lastDate = txDate;
+          row.lastMode = 'received'; // treated as "received from person" (they owe)
         }
       }
     }
@@ -148,16 +176,32 @@ export default function CustodyScreen() {
         return { id: p.id, name: p.name, phone: p.phone, ...stats };
       }),
     );
-    setEntries(
-      allEntries.map((e) => ({
-        id: e.id,
-        personId: e.personId,
-        accountId: e.accountId,
-        amount: e.amount,
-        date: e.date,
-        notes: e.notes,
-      })),
+
+    // Merge ledger entries and custody transactions into unified history, sorted by date
+    const ledgerRows: EntryRow[] = allEntries.map((e) => ({
+      id: e.id,
+      personId: e.personId,
+      accountId: e.accountId,
+      amount: e.amount,
+      date: e.date instanceof Date ? e.date : new Date(e.date as any),
+      notes: e.notes,
+      source: 'ledger' as const,
+    }));
+    const txRows: EntryRow[] = custodyTx
+      .filter((tx) => tx.custodyPersonId != null)
+      .map((tx) => ({
+        id: tx.id,
+        personId: tx.custodyPersonId!,
+        accountId: tx.accountId,
+        amount: tx.amount, // positive = paid for person
+        date: tx.date instanceof Date ? tx.date : new Date(tx.date as any),
+        notes: tx.notes,
+        source: 'transaction' as const,
+      }));
+    const allUnified = [...ledgerRows, ...txRows].sort(
+      (a, b) => b.date.getTime() - a.date.getTime(),
     );
+    setEntries(allUnified);
   }, []);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
@@ -382,11 +426,17 @@ export default function CustodyScreen() {
                           styles.entryRow,
                           i < personEntries.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
                         ]}
-                        onLongPress={() => Alert.alert('Entry', 'What do you want to do?', [
-                          { text: 'Edit', onPress: () => openEditEntry(e) },
-                          { text: 'Delete', style: 'destructive', onPress: () => handleDeleteEntry(e.id) },
-                          { text: 'Cancel', style: 'cancel' },
-                        ])}
+                        onLongPress={() => {
+                          if (e.source === 'transaction') {
+                            Alert.alert('Custody Transaction', 'This entry comes from a tagged transaction.\nEdit it in the Transactions screen.', [{ text: 'OK' }]);
+                          } else {
+                            Alert.alert('Entry', 'What do you want to do?', [
+                              { text: 'Edit', onPress: () => openEditEntry(e) },
+                              { text: 'Delete', style: 'destructive', onPress: () => handleDeleteEntry(e.id) },
+                              { text: 'Cancel', style: 'cancel' },
+                            ]);
+                          }
+                        }}
                         activeOpacity={0.7}
                       >
                         <View style={[styles.entryDot, { backgroundColor: isReceived ? Colors.income + '33' : Colors.expense + '33' }]}>
@@ -394,7 +444,9 @@ export default function CustodyScreen() {
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.entryMode, { color: t.text }]}>
-                            {isReceived ? 'Received' : 'Returned'}
+                            {e.source === 'transaction'
+                              ? 'Paid Expense'
+                              : isReceived ? 'Received' : 'Returned'}
                           </Text>
                           {e.notes ? (
                             <Text style={[styles.entryNotes, { color: t.textMuted }]}>{e.notes}</Text>

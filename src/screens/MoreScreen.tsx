@@ -53,6 +53,7 @@ export default function MoreScreen() {
   const { theme, defaultAccountId, currencyFormat, setSetting } = useSettings();
   const [income, setIncome] = useState(0);
   const [spent, setSpent] = useState(0);
+  const [isStatsLoading, setIsStatsLoading] = useState(true);
 
   // Default account picker
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
@@ -66,34 +67,41 @@ export default function MoreScreen() {
   const [isClearing, setIsClearing] = useState(false);
 
   const loadStats = useCallback(async () => {
-    const db = getDb();
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+    setIsStatsLoading(true);
+    try {
+      const db = getDb();
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-    const [rows, accs] = await Promise.all([
-      db
-        .select({ type: transactions.type, amount: transactions.amount })
-        .from(transactions)
-        .where(and(gte(transactions.date, start), lte(transactions.date, end))),
-      db
-        .select({ id: accounts.id, name: accounts.name, type: accounts.type })
-        .from(accounts)
-        .where(eq(accounts.isArchived, false))
-        .orderBy(asc(accounts.createdAt)),
-    ]);
+      const [rows, accs] = await Promise.all([
+        db
+          .select({ type: transactions.type, amount: transactions.amount })
+          .from(transactions)
+          .where(and(gte(transactions.date, start), lte(transactions.date, end))),
+        db
+          .select({ id: accounts.id, name: accounts.name, type: accounts.type })
+          .from(accounts)
+          .where(eq(accounts.isArchived, false))
+          .orderBy(asc(accounts.createdAt)),
+      ]);
 
-    setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
-    setSpent(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
-    setDbAccounts(accs);
+      setIncome(rows.filter((r) => r.type === 'income').reduce((s, r) => s + r.amount, 0));
+      setSpent(rows.filter((r) => r.type === 'expense').reduce((s, r) => s + r.amount, 0));
+      setDbAccounts(accs);
+    } finally {
+      setIsStatsLoading(false);
+    }
   }, []);
 
   useFocusEffect(useCallback(() => { loadStats(); }, [loadStats]));
 
   function fmt(n: number): string {
-    if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
-    if (n >= 1000) return `₹${(n / 1000).toFixed(1)}K`;
-    return `₹${n.toFixed(0)}`;
+    const abs = Math.abs(n);
+    if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
+    if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
+    if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+    return `₹${Math.round(abs).toLocaleString('en-IN')}`;
   }
 
   function toggleTable(key: TableKey) {
@@ -218,7 +226,7 @@ export default function MoreScreen() {
         {/* ── Stats Card ── */}
         <View style={[styles.statsCard, { backgroundColor: t.card, borderColor: t.border }]}>
           <Text style={[styles.statsTitle, { color: t.textSecondary }]}>This Month at a Glance</Text>
-          <View style={styles.statsRow}>
+          <View style={[styles.statsRow, isStatsLoading && { opacity: 0.4 }]}>
             <View style={styles.statItem}>
               <Text style={[styles.statValue, { color: Colors.income }]}>{fmt(income)}</Text>
               <Text style={[styles.statLabel, { color: t.textMuted }]}>Income</Text>

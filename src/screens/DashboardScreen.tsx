@@ -52,9 +52,10 @@ function getGreeting(): string {
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 function fmtDate(date: Date): string {
@@ -168,13 +169,14 @@ export default function DashboardScreen() {
     setRunningBalance(accs.filter((a) => !a.isExcluded).reduce((s, a) => s + a.balance, 0));
     setTotalBalance(accs.reduce((s, a) => s + a.balance, 0));
 
-    // --- Custody balance (net outflows tagged as custody) ---
+    // --- Custody balance (net outflows tagged as custody, excluding isExcluded accounts) ---
     const custodyTx = await db
-      .select({ type: transactions.type, amount: transactions.amount })
+      .select({ type: transactions.type, amount: transactions.amount, isExcluded: accounts.isExcluded })
       .from(transactions)
+      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
       .where(isNotNull(transactions.custodyPersonId));
-    const custOut = custodyTx.filter((tx) => tx.type === 'expense').reduce((s, tx) => s + tx.amount, 0);
-    const custIn = custodyTx.filter((tx) => tx.type === 'income').reduce((s, tx) => s + tx.amount, 0);
+    const custOut = custodyTx.filter((tx) => tx.type === 'expense' && !tx.isExcluded).reduce((s, tx) => s + tx.amount, 0);
+    const custIn = custodyTx.filter((tx) => tx.type === 'income' && !tx.isExcluded).reduce((s, tx) => s + tx.amount, 0);
     setCustodyBalance(custOut - custIn);
 
     // --- Period transactions ---

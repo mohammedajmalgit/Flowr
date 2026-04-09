@@ -38,9 +38,10 @@ type DbCategory = { id: string; name: string; emoji: string; type: string };
 // ---------------------------------------------------------------------------
 function fmt(n: number): string {
   const abs = Math.abs(n);
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(2)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
+  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 function genId(prefix = 'r'): string {

@@ -126,9 +126,10 @@ function fmtShort(d: Date): string {
 }
 function fmt(n: number): string {
   const abs = Math.abs(n);
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 function fmtGroupDate(date: Date): string {
   const today = new Date();
@@ -410,6 +411,7 @@ export default function TransactionsScreen() {
               key={tab.key}
               style={[styles.tabItem, active && { backgroundColor: Colors.primary, borderRadius: 10 }]}
               onPress={() => setActiveTab(tab.key)}
+              disabled={isLoading}
             >
               <Text style={[styles.tabLabel, { color: active ? '#fff' : t.textSecondary }]}>
                 {tab.label}
@@ -422,13 +424,13 @@ export default function TransactionsScreen() {
       {/* Nav row (Day / Week / Month / Year) */}
       {activeTab !== 'period' ? (
         <View style={styles.navRow}>
-          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(-1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(-1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} disabled={isLoading}>
             <Text style={[styles.navArrowText, { color: t.text }]}>‹</Text>
           </TouchableOpacity>
           <Text style={[styles.navLabel, { color: t.text }]} numberOfLines={1}>
             {getNavLabel(activeTab, cursor)}
           </Text>
-          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+          <TouchableOpacity style={styles.navArrow} onPress={() => navigate(1)} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} disabled={isLoading}>
             <Text style={[styles.navArrowText, { color: t.text }]}>›</Text>
           </TouchableOpacity>
         </View>
@@ -447,15 +449,15 @@ export default function TransactionsScreen() {
                       {field === 'from' ? 'From' : 'To'}
                     </Text>
                     <View style={styles.periodDateControl}>
-                      <TouchableOpacity onPress={() => setDate(shiftDate(date, -1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                      <TouchableOpacity onPress={() => setDate(shiftDate(date, -1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} disabled={isLoading}>
                         <Text style={[styles.periodArrow, { color: t.text }]}>‹</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={{ flex: 1 }} onPress={() => openPeriodPicker(field)}>
+                      <TouchableOpacity style={{ flex: 1 }} onPress={() => openPeriodPicker(field)} disabled={isLoading}>
                         <Text style={[styles.periodDateValue, { color: t.text }]} numberOfLines={1}>
                           {fmtShort(date)}
                         </Text>
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={() => setDate(shiftDate(date, 1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                      <TouchableOpacity onPress={() => setDate(shiftDate(date, 1))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} disabled={isLoading}>
                         <Text style={[styles.periodArrow, { color: t.text }]}>›</Text>
                       </TouchableOpacity>
                     </View>
@@ -472,6 +474,7 @@ export default function TransactionsScreen() {
                 key={p.months}
                 style={[styles.presetChip, { borderColor: t.border, backgroundColor: t.surface }]}
                 onPress={() => applyPreset(p.months)}
+                disabled={isLoading}
               >
                 <Text style={[styles.presetLabel, { color: t.textSecondary }]}>{p.label}</Text>
               </TouchableOpacity>

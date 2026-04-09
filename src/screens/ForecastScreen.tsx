@@ -2,7 +2,7 @@ import React, { useState, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Dimensions, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { TrendingUp, TrendingDown, FileText, ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { TrendingUp, TrendingDown, FileText, ChevronLeft, ChevronRight, CreditCard } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { recurring, emis, accounts } from '../db/schema';
@@ -21,6 +21,7 @@ type MonthRow = {
   balance: number;
   emiItems: string[];
   recurItems: string[];
+  ccItems: string[]; // credit card bill reminders
 };
 
 // ---------------------------------------------------------------------------
@@ -30,8 +31,8 @@ function fmt(n: number): string {
   const abs = Math.abs(n);
   if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
   if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -116,11 +117,20 @@ function emiActiveInMonth(emi: Emi, year: number, month: number, paidSoFar: numb
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
+type CcAccount = {
+  id: string;
+  name: string;
+  balance: number; // negative = outstanding
+  statementDay: number | null;
+  dueDateDay: number | null;
+};
+
 export default function ForecastScreen() {
   const t = useTheme();
   const [recurringList, setRecurringList] = useState<Recurring[]>([]);
   const [emiList, setEmiList] = useState<Emi[]>([]);
   const [currentBalance, setCurrentBalance] = useState(0);
+  const [ccAccounts, setCcAccounts] = useState<CcAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [cardIndex, setCardIndex] = useState(0);
   const flatRef = useRef<FlatList<MonthRow>>(null);
@@ -134,7 +144,16 @@ export default function ForecastScreen() {
     const [rList, eList, accs] = await Promise.all([
       db.select().from(recurring),
       db.select().from(emis),
-      db.select({ balance: accounts.balance, isExcluded: accounts.isExcluded, isArchived: accounts.isArchived }).from(accounts),
+      db.select({
+        balance: accounts.balance,
+        isExcluded: accounts.isExcluded,
+        isArchived: accounts.isArchived,
+        type: accounts.type,
+        id: accounts.id,
+        name: accounts.name,
+        statementDay: accounts.statementDay,
+        dueDateDay: accounts.dueDateDay,
+      }).from(accounts),
     ]);
     setRecurringList(rList);
     setEmiList(eList);
@@ -144,6 +163,19 @@ export default function ForecastScreen() {
       .filter((a) => !a.isArchived && !a.isExcluded)
       .reduce((s, a) => s + a.balance, 0);
     setCurrentBalance(balance);
+
+    // Credit accounts with billing cycle info
+    setCcAccounts(
+      accs
+        .filter((a) => !a.isArchived && a.type === 'credit' && a.balance < 0 && a.statementDay && a.dueDateDay)
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          balance: a.balance,
+          statementDay: a.statementDay,
+          dueDateDay: a.dueDateDay,
+        })),
+    );
     setLoading(false);
   }, []);
 
@@ -186,6 +218,7 @@ export default function ForecastScreen() {
     let outflow = 0;
     const recurItems: string[] = [];
     const emiItems: string[] = [];
+    const ccItems: string[] = [];
 
     // Recurring — multiply amount by actual fire count for this month
     for (const rule of activeRecurring) {
@@ -212,6 +245,22 @@ export default function ForecastScreen() {
       }
     }
 
+    // Credit card bills — reminder only (payment is a transfer, net = 0)
+    for (const cc of ccAccounts) {
+      if (!cc.statementDay || !cc.dueDateDay) continue;
+      const outstanding = Math.abs(cc.balance);
+      // The bill for a given statement close is due dueDateDay of the NEXT month
+      // Statement closes on statementDay of `month`, due on dueDateDay of `month+1`
+      // So the due date falls in the month AFTER statementDay
+      // Check: does the due date land in this forecast month?
+      // Due date month = month of (year, month, statementDay) + 1 month, on dueDateDay
+      const stmtCloseDate = new Date(year, month, cc.statementDay);
+      const dueDate = new Date(stmtCloseDate.getFullYear(), stmtCloseDate.getMonth() + 1, cc.dueDateDay);
+      if (dueDate.getFullYear() === year && dueDate.getMonth() === month) {
+        ccItems.push(`${cc.name} due ${dueDate.getDate()} ${MONTHS[dueDate.getMonth()]} (${fmt(outstanding)})`);
+      }
+    }
+
     const netChange = inflow - outflow;
     runningBalance += netChange;
 
@@ -225,6 +274,7 @@ export default function ForecastScreen() {
       balance: runningBalance,
       emiItems,
       recurItems,
+      ccItems,
     });
   }
 
@@ -269,7 +319,7 @@ export default function ForecastScreen() {
 
       {/* Committed breakdown */}
       <Text style={[styles.sectionTitle, { color: t.textSecondary }]}>Committed This Month</Text>
-      {activeRecurring.length === 0 && activeEmis.length === 0 ? (
+      {activeRecurring.length === 0 && activeEmis.length === 0 && ccAccounts.length === 0 ? (
         <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
           <Text style={[{ color: t.textMuted, fontSize: 14 }]}>
             No active recurring rules or EMIs. Add them in Recurring & EMIs.
@@ -297,7 +347,7 @@ export default function ForecastScreen() {
             return (
               <View
                 key={e.id}
-                style={[styles.committedRow, i < activeEmis.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
+                style={[styles.committedRow, (i < activeEmis.length - 1 || ccAccounts.length > 0) && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
               >
                 <FileText color={Colors.expense} size={16} style={{ marginRight: 10 }} />
                 <View style={{ flex: 1 }}>
@@ -308,6 +358,21 @@ export default function ForecastScreen() {
               </View>
             );
           })}
+          {ccAccounts.map((cc, i) => (
+            <View
+              key={cc.id}
+              style={[styles.committedRow, i < ccAccounts.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }]}
+            >
+              <CreditCard color={Colors.warning} size={16} style={{ marginRight: 10 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.committedLabel, { color: t.text }]}>{cc.name}</Text>
+                <Text style={[styles.committedSub, { color: t.textMuted }]}>
+                  {cc.statementDay ? `Statement closes day ${cc.statementDay} · Due day ${cc.dueDateDay}` : 'Set billing dates in Accounts'}
+                </Text>
+              </View>
+              <Text style={[styles.committedAmount, { color: Colors.warning }]}>{fmt(Math.abs(cc.balance))}</Text>
+            </View>
+          ))}
         </View>
       )}
 
@@ -396,13 +461,16 @@ export default function ForecastScreen() {
                 </View>
               </View>
 
-              {(row.recurItems.length > 0 || row.emiItems.length > 0) && (
+              {(row.recurItems.length > 0 || row.emiItems.length > 0 || row.ccItems.length > 0) && (
                 <View style={[styles.forecastCardItems, { borderTopColor: isActive ? 'rgba(255,255,255,0.2)' : t.border }]}>
                   {row.recurItems.slice(0, 2).map((item, j) => (
                     <Text key={j} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>• {item}</Text>
                   ))}
                   {row.emiItems.slice(0, 2).map((item, j) => (
                     <Text key={`e${j}`} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>· {item}</Text>
+                  ))}
+                  {row.ccItems.map((item, j) => (
+                    <Text key={`cc${j}`} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.85)' : Colors.warning }]} numberOfLines={1}>💳 {item}</Text>
                   ))}
                   {(row.recurItems.length + row.emiItems.length) > 4 && (
                     <Text style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.5)' : t.textMuted }]}>
@@ -417,7 +485,7 @@ export default function ForecastScreen() {
       />
 
       <Text style={[styles.disclaimer, { color: t.textMuted, marginTop: 16 }]}>
-        * Based on active recurring rules and EMIs. Actual amounts may vary.
+        * Based on recurring rules, EMIs, and credit card billing cycles. CC payments are reminders — they don't change your net worth.
       </Text>
 
       <View style={{ height: 40 }} />

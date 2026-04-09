@@ -12,10 +12,11 @@ import {
   Alert,
   Modal,
   FlatList,
+  Keyboard,
 } from 'react-native';
 import DateTimePicker, { DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { Plus, ChevronRight, Check } from 'lucide-react-native';
+import { Plus, ChevronRight, Check, Calculator } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -132,6 +133,11 @@ export default function AddTransactionScreen() {
       const load = async () => {
         // Read params inside the effect so we always get the latest values
         const currentParams = (route.params ?? {}) as { edit?: EditTxParams; preset?: 'transfer' };
+        // Clear params immediately so they don't re-apply on the next focus event
+        // (handles hardware back / swipe-back without saving)
+        if (currentParams.edit || currentParams.preset) {
+          navigation.setParams({ edit: undefined, preset: undefined } as any);
+        }
         const db = getDb();
 
         const [accs, ps, tripRows, custodyCount] = await Promise.all([
@@ -539,7 +545,7 @@ export default function AddTransactionScreen() {
               onPress={() => setShowCalc(true)}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             >
-              <Text style={[styles.calcToggle, { color: Colors.primary }]}>⊞</Text>
+              <Calculator color={Colors.primary} size={22} strokeWidth={1.5} />
             </TouchableOpacity>
           </View>
 
@@ -792,6 +798,9 @@ export default function AddTransactionScreen() {
             value={notes}
             onChangeText={setNotes}
             multiline
+            blurOnSubmit
+            returnKeyType="done"
+            onSubmitEditing={Keyboard.dismiss}
           />
 
           {/* Tags */}
@@ -802,6 +811,8 @@ export default function AddTransactionScreen() {
             placeholderTextColor={t.textMuted}
             value={tagsInput}
             onChangeText={setTagsInput}
+            returnKeyType="done"
+            onSubmitEditing={Keyboard.dismiss}
           />
 
           {/* Split section — expense only, not in edit mode */}
@@ -852,7 +863,8 @@ export default function AddTransactionScreen() {
                           value={splitEqualMode ? equalShare : row.share}
                           onChangeText={(v) => {
                             if (!splitEqualMode) {
-                              setSplitRows((rows) => rows.map((r, i) => i === idx ? { ...r, share: v } : r));
+                              const cleaned = v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+                              setSplitRows((rows) => rows.map((r, i) => i === idx ? { ...r, share: cleaned } : r));
                             }
                           }}
                           editable={!splitEqualMode}

@@ -42,9 +42,10 @@ const TYPE_ICONS: Record<AccountType, string> = {
 
 function fmt(n: number): string {
   const abs = Math.abs(n);
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(2)}L`;
-  if (abs >= 1000) return `₹${(abs / 1000).toFixed(1)}K`;
-  return `₹${abs.toFixed(0)}`;
+  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
+  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
+  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
 }
 
 function genId(): string {
@@ -109,6 +110,7 @@ export default function AccountsScreen() {
   const [accountList, setAccountList] = useState<Account[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [originalType, setOriginalType] = useState<AccountType | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [custodySums, setCustodySums] = useState<Record<string, number>>({});
   const [expandedCcId, setExpandedCcId] = useState<string | null>(null);
@@ -145,12 +147,14 @@ export default function AccountsScreen() {
 
   const openAdd = () => {
     setEditingId(null);
+    setOriginalType(null);
     setForm(emptyForm());
     setModalVisible(true);
   };
 
   const openEdit = (acc: Account) => {
     setEditingId(acc.id);
+    setOriginalType(acc.type as AccountType);
     setForm({
       name: acc.name,
       type: acc.type as AccountType,
@@ -555,7 +559,20 @@ export default function AccountsScreen() {
                           form.type === type ? TYPE_COLORS[type] + '22' : t.card,
                       },
                     ]}
-                    onPress={() => setForm((f) => ({ ...f, type }))}
+                    onPress={() => {
+                      if (editingId && originalType && type !== form.type) {
+                        Alert.alert(
+                          'Change Account Type?',
+                          'Changing the account type may make the current balance misleading. Please review your transactions after saving.',
+                          [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Change', onPress: () => setForm((f) => ({ ...f, type })) },
+                          ],
+                        );
+                      } else {
+                        setForm((f) => ({ ...f, type }));
+                      }
+                    }}
                   >
                     <CategoryIcon name={TYPE_ICONS[type]} size={20} color={form.type === type ? TYPE_COLORS[type] : t.textMuted} />
                     <Text
