@@ -162,4 +162,23 @@ FOREIGN KEY (\`category_id\`) REFERENCES \`categories\`(\`id\`) ON UPDATE no act
 
   // 0009 — app settings key-value table
   `CREATE TABLE \`settings\` (\`key\` text PRIMARY KEY NOT NULL, \`value\` text NOT NULL)`,
+
+  // 0010 — trips + trip_participants tables + tripId on transactions
+  `CREATE TABLE \`trips\` (
+\`id\` text PRIMARY KEY NOT NULL,
+\`name\` text NOT NULL,
+\`description\` text,
+\`start_date\` integer NOT NULL,
+\`end_date\` integer,
+\`is_active\` integer DEFAULT true NOT NULL,
+\`created_at\` integer NOT NULL
+)`,
+  `CREATE TABLE \`trip_participants\` (
+\`id\` text PRIMARY KEY NOT NULL,
+\`trip_id\` text NOT NULL,
+\`person_id\` text NOT NULL,
+FOREIGN KEY (\`trip_id\`) REFERENCES \`trips\`(\`id\`) ON UPDATE no action ON DELETE no action,
+FOREIGN KEY (\`person_id\`) REFERENCES \`people\`(\`id\`) ON UPDATE no action ON DELETE no action
+)`,
+  `ALTER TABLE \`transactions\` ADD COLUMN \`trip_id\` text`,
 ];

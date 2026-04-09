@@ -15,15 +15,15 @@ import {
 } from 'react-native';
 import DateTimePicker, { DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { Plus, ChevronRight } from 'lucide-react-native';
+import { Plus, ChevronRight, Check } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useTheme, Colors } from '../theme';
 import { useSettings } from '../context/SettingsContext';
 import { getDb } from '../db/client';
-import { accounts, transactions, categories, people, splits } from '../db/schema';
-import { eq, and, asc } from 'drizzle-orm';
+import { accounts, transactions, categories, people, splits, custodyEntries, trips, tripParticipants } from '../db/schema';
+import { eq, and, asc, isNotNull, count } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { TabParamList, EditTxParams, MainTabNav } from '../navigation/types';
 
@@ -34,6 +34,7 @@ type DbAccount = { id: string; name: string; icon: string; type: string; balance
 type DbCategory = { id: string; name: string; emoji: string };
 type DbPerson = { id: string; name: string };
 type SplitRow = { personId: string; name: string; share: string };
+type DbTrip = { id: string; name: string };
 
 const CALC_DIGIT_KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
 const CALC_OP_KEYS = ['+', '-', '='] as const;
@@ -93,6 +94,16 @@ export default function AddTransactionScreen() {
   // Custody state
   const [custodyPersonId, setCustodyPersonId] = useState<string | null>(null);
   const [showCustodyPicker, setShowCustodyPicker] = useState(false);
+  const [hasCustodyPeople, setHasCustodyPeople] = useState(false);
+
+  // Trip state
+  const [tripId, setTripId] = useState<string | null>(null);
+  const [activeTrips, setActiveTrips] = useState<DbTrip[]>([]);
+  const [showTripPicker, setShowTripPicker] = useState(false);
+
+  // Quick-add person (inside split)
+  const [showAddPersonInSplit, setShowAddPersonInSplit] = useState(false);
+  const [newSplitPersonName, setNewSplitPersonName] = useState('');
 
   const resetForm = useCallback(() => {
     setType('expense');
@@ -111,6 +122,9 @@ export default function AddTransactionScreen() {
     setSplitRows([]);
     setSplitEqualMode(true);
     setCustodyPersonId(null);
+    setTripId(null);
+    setShowAddPersonInSplit(false);
+    setNewSplitPersonName('');
   }, []);
 
   useFocusEffect(
@@ -120,16 +134,20 @@ export default function AddTransactionScreen() {
         const currentParams = (route.params ?? {}) as { edit?: EditTxParams; preset?: 'transfer' };
         const db = getDb();
 
-        const [accs, ps] = await Promise.all([
+        const [accs, ps, tripRows, custodyCount] = await Promise.all([
           db
             .select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type, balance: accounts.balance, creditLimit: accounts.creditLimit })
             .from(accounts)
             .where(eq(accounts.isArchived, false))
             .orderBy(asc(accounts.createdAt)),
           db.select({ id: people.id, name: people.name }).from(people).orderBy(asc(people.name)),
+          db.select({ id: trips.id, name: trips.name }).from(trips).where(eq(trips.isActive, true)).orderBy(asc(trips.createdAt)),
+          db.select({ cnt: count() }).from(custodyEntries),
         ]);
         setDbAccounts(accs);
         setDbPeople(ps);
+        setActiveTrips(tripRows);
+        setHasCustodyPeople((custodyCount[0]?.cnt ?? 0) > 0);
 
         if (currentParams.edit) {
           const e = currentParams.edit;
@@ -356,6 +374,7 @@ export default function AddTransactionScreen() {
           notes: notes.trim() || null,
           tags: tagsJson,
           custodyPersonId: type !== 'transfer' ? custodyPersonId : null,
+          tripId: type !== 'transfer' ? tripId : null,
           createdAt: now,
           updatedAt: now,
         });
@@ -641,8 +660,8 @@ export default function AddTransactionScreen() {
             );
           })()}
 
-          {/* Custody tagging — expense/income only, right after account selection */}
-          {type !== 'transfer' && !editTx && (
+          {/* Custody tagging — only shown when custody entries exist */}
+          {type !== 'transfer' && !editTx && hasCustodyPeople && (
             <>
               <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border, marginBottom: custodyPersonId ? 8 : 20 }]}>
                 <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Tag as Custody</Text>
@@ -661,6 +680,33 @@ export default function AddTransactionScreen() {
                 >
                   <Text style={{ color: Colors.primary, fontSize: 14 }}>
                     For: <Text style={{ fontWeight: '600' }}>{dbPeople.find((p) => p.id === custodyPersonId)?.name ?? '—'}</Text>
+                    {'  '}(tap to change)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
+          )}
+
+          {/* Trip tagging — expense/income only, when active trips exist */}
+          {type !== 'transfer' && !editTx && activeTrips.length > 0 && (
+            <>
+              <View style={[styles.splitToggleRow, { backgroundColor: t.card, borderColor: t.border, marginBottom: tripId ? 8 : 20 }]}>
+                <Text style={[styles.fieldLabel, { color: t.text, marginBottom: 0 }]}>Tag to Trip</Text>
+                <TouchableOpacity
+                  onPress={() => { if (tripId) setTripId(null); else setShowTripPicker(true); }}
+                  style={[styles.togglePill, { backgroundColor: tripId ? Colors.primary : t.border }]}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.toggleThumb, { transform: [{ translateX: tripId ? 16 : 0 }] }]} />
+                </TouchableOpacity>
+              </View>
+              {tripId && (
+                <TouchableOpacity
+                  style={[styles.splitAddPersonBtn, { borderColor: Colors.primary, marginBottom: 20 }]}
+                  onPress={() => setShowTripPicker(true)}
+                >
+                  <Text style={{ color: Colors.primary, fontSize: 14 }}>
+                    Trip: <Text style={{ fontWeight: '600' }}>{activeTrips.find(tr => tr.id === tripId)?.name ?? '—'}</Text>
                     {'  '}(tap to change)
                   </Text>
                 </TouchableOpacity>
@@ -828,13 +874,51 @@ export default function AddTransactionScreen() {
                     );
                   })()}
 
-                  {/* Add person button */}
-                  <TouchableOpacity
-                    style={[styles.splitAddPersonBtn, { borderColor: Colors.primary }]}
-                    onPress={() => setShowPersonPicker(true)}
-                  >
-                    <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 14 }}>+ Add person</Text>
-                  </TouchableOpacity>
+                  {/* Add person button + quick-create */}
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.splitAddPersonBtn, { borderColor: Colors.primary, flex: 1 }]}
+                      onPress={() => setShowPersonPicker(true)}
+                    >
+                      <Text style={{ color: Colors.primary, fontWeight: '600', fontSize: 14 }}>Choose person</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.splitAddPersonBtn, { borderColor: t.border, flex: 1 }]}
+                      onPress={() => { setShowAddPersonInSplit(v => !v); setNewSplitPersonName(''); }}
+                    >
+                      <Text style={{ color: t.textSecondary, fontWeight: '600', fontSize: 14 }}>+ New person</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {showAddPersonInSplit && (
+                    <View style={[styles.addPersonRow, { backgroundColor: t.surface, borderColor: t.border, marginTop: 8 }]}>
+                      <TextInput
+                        style={[styles.addPersonInput, { color: t.text }]}
+                        placeholder="Name…"
+                        placeholderTextColor={t.textMuted}
+                        value={newSplitPersonName}
+                        onChangeText={setNewSplitPersonName}
+                        autoFocus
+                      />
+                      <TouchableOpacity
+                        style={[styles.addPersonConfirm, { backgroundColor: Colors.primary }]}
+                        onPress={async () => {
+                          const name = newSplitPersonName.trim();
+                          if (!name) return;
+                          const db = getDb();
+                          const newId = `person_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                          await db.insert(people).values({ id: newId, name, createdAt: new Date() });
+                          const updated = await db.select({ id: people.id, name: people.name }).from(people).orderBy(asc(people.name));
+                          setDbPeople(updated);
+                          const equalShare = ((parseFloat(amount) || 0) / (splitRows.length + 2)).toFixed(2);
+                          setSplitRows(rows => [...rows, { personId: newId, name, share: equalShare }]);
+                          setNewSplitPersonName('');
+                          setShowAddPersonInSplit(false);
+                        }}
+                      >
+                        <Plus color="#fff" size={16} strokeWidth={2.5} />
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </View>
               )}
             </>
@@ -871,6 +955,26 @@ export default function AddTransactionScreen() {
                     No people yet. Add them in the Custody screen.
                   </Text>
                 )}
+              </View>
+            </TouchableOpacity>
+          </Modal>
+
+          {/* Trip picker modal */}
+          <Modal visible={showTripPicker} transparent animationType="slide" onRequestClose={() => setShowTripPicker(false)}>
+            <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowTripPicker(false)}>
+              <View style={[styles.accSheet, { backgroundColor: t.card }]}>
+                <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+                <Text style={[styles.sheetTitle, { color: t.text }]}>Select Trip</Text>
+                {activeTrips.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.accRow, { borderBottomColor: t.border }]}
+                    onPress={() => { setTripId(item.id); setShowTripPicker(false); }}
+                  >
+                    <Text style={[styles.accRowName, { color: t.text }]}>{item.name}</Text>
+                    {tripId === item.id && <Check color={Colors.primary} size={18} strokeWidth={2.5} />}
+                  </TouchableOpacity>
+                ))}
               </View>
             </TouchableOpacity>
           </Modal>
@@ -1238,6 +1342,10 @@ const styles = StyleSheet.create({
   accRowName: { fontSize: 15, fontWeight: '600' },
   accRowType: { fontSize: 12, marginTop: 2, textTransform: 'capitalize' },
   accRowBal: { fontSize: 15, fontWeight: '600' },
+  // Quick-add person inline in split
+  addPersonRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
+  addPersonInput: { flex: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  addPersonConfirm: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   // Quick-add category modal
   addCatSheet: {
     borderTopLeftRadius: 20,

@@ -13,7 +13,7 @@ import {
 import {
   Trash2, ChevronRight, Target, Tag, Users, TrendingUp, RefreshCw, BarChart2,
   Settings, Check, Minus, Landmark, ArrowLeftRight, Clock, Scale,
-  Sun, Moon, Smartphone, Wallet, type LucideProps,
+  Sun, Moon, Smartphone, Wallet, MapPin, type LucideProps,
 } from 'lucide-react-native';
 
 type IconComp = React.ComponentType<LucideProps>;
@@ -253,6 +253,7 @@ export default function MoreScreen() {
           {([
             { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', Icon: Scale, color: '#60A5FA' },
             { id: 'Custody', label: 'Custody', desc: 'Money held for others', Icon: Wallet, color: '#34D399' },
+            { id: 'Trip', label: 'Trips', desc: 'Shared trip expenses', Icon: MapPin, color: '#F97316' },
             { id: 'Recurring', label: 'Recurring & EMIs', desc: 'Auto-entries & loans', Icon: RefreshCw, color: '#F87171' },
           ] as { id: keyof RootStackParamList; label: string; desc: string; Icon: IconComp; color: string }[]).map(item => (
             <TouchableOpacity

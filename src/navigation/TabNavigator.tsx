@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Platform,
   useColorScheme,
+  useWindowDimensions,
 } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
@@ -35,18 +36,30 @@ function AddTabButton({ onPress }: BottomTabBarButtonProps) {
   );
 }
 
+const TABLET_BP = 600;
+const MAX_W = 600;
+
 export function TabNavigator() {
   const scheme = useColorScheme() ?? 'light';
   const isDark = scheme === 'dark';
   const t = isDark ? Colors.dark : Colors.light;
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isTablet = width >= TABLET_BP;
 
   const bottomInset = insets.bottom;
   const tabBarHeight = Platform.OS === 'ios' ? 50 + bottomInset : 56 + bottomInset;
   const tabBarPaddingBottom = Platform.OS === 'ios' ? bottomInset : bottomInset + 6;
 
+  const tabBarWidth = isTablet ? Math.min(width, MAX_W) : undefined;
+
+  const sceneStyle = isTablet
+    ? { alignSelf: 'center' as const, width: tabBarWidth, flex: 1 }
+    : {};
+
   return (
     <Tab.Navigator
+      sceneContainerStyle={sceneStyle}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
@@ -58,6 +71,7 @@ export function TabNavigator() {
           paddingTop: 8,
           elevation: 0,
           shadowOpacity: 0,
+          ...(isTablet ? { alignSelf: 'center' as const, width: tabBarWidth } : {}),
         },
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: t.textMuted,

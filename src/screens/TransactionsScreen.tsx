@@ -205,6 +205,7 @@ export default function TransactionsScreen() {
           gte(transactions.date, dateRange.start),
           lte(transactions.date, dateRange.end),
           isNull(transactions.custodyPersonId),
+          isNull(transactions.tripId),
         ))
         .orderBy(desc(transactions.date));
 

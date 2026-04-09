@@ -59,6 +59,7 @@ export const transactions = sqliteTable('transactions', {
   recurringId: text('recurring_id').references(() => recurring.id),
   // set when this transaction was created as part of a custody receipt/return
   custodyPersonId: text('custody_person_id').references(() => people.id),
+  tripId: text('trip_id').references(() => trips.id),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });
@@ -175,6 +176,26 @@ export const budgets = sqliteTable('budgets', {
 });
 
 // ---------------------------------------------------------------------------
+// trips
+// ---------------------------------------------------------------------------
+export const trips = sqliteTable('trips', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  startDate: integer('start_date', { mode: 'timestamp' }).notNull(),
+  endDate: integer('end_date', { mode: 'timestamp' }),
+  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+});
+
+// Many-to-many: which people participate in a trip
+export const tripParticipants = sqliteTable('trip_participants', {
+  id: text('id').primaryKey(),
+  tripId: text('trip_id').notNull().references(() => trips.id),
+  personId: text('person_id').notNull().references(() => people.id),
+});
+
+// ---------------------------------------------------------------------------
 // settings  (key-value store for app preferences)
 // ---------------------------------------------------------------------------
 export const settings = sqliteTable('settings', {
@@ -214,3 +235,9 @@ export type NewCustodyEntry = typeof custodyEntries.$inferInsert;
 
 export type Budget = typeof budgets.$inferSelect;
 export type NewBudget = typeof budgets.$inferInsert;
+
+export type Trip = typeof trips.$inferSelect;
+export type NewTrip = typeof trips.$inferInsert;
+
+export type TripParticipant = typeof tripParticipants.$inferSelect;
+export type NewTripParticipant = typeof tripParticipants.$inferInsert;
