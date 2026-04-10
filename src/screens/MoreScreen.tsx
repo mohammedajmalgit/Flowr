@@ -21,7 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
-import { useSettings, type ThemePref, type CurrencyFormat } from '../context/SettingsContext';
+import { useSettings, type ThemePref } from '../context/SettingsContext';
 import type { RootStackParamList } from '../navigation/types';
 import { getDb } from '../db/client';
 import { transactions, accounts, categories, emis, splits, payments, people, recurring, custodyEntries, budgets, trips, tripParticipants } from '../db/schema';
@@ -50,7 +50,7 @@ type DbAccount = { id: string; name: string; type: string };
 export default function MoreScreen() {
   const t = useTheme();
   const navigation = useNavigation<Nav>();
-  const { theme, defaultAccountId, currencyFormat, setSetting } = useSettings();
+  const { theme, defaultAccountId, setSetting } = useSettings();
   const [income, setIncome] = useState(0);
   const [spent, setSpent] = useState(0);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
@@ -97,11 +97,7 @@ export default function MoreScreen() {
   useFocusEffect(useCallback(() => { loadStats(); }, [loadStats]));
 
   function fmt(n: number): string {
-    const abs = Math.abs(n);
-    if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-    if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-    if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-    return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+    return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
   }
 
   function toggleTable(key: TableKey) {
@@ -271,6 +267,7 @@ export default function MoreScreen() {
         <Text style={[styles.sectionLabel, { color: t.textSecondary }]}>Money Tools</Text>
         <View style={styles.featureGrid}>
           {([
+            { id: 'People', label: 'People', desc: 'Contacts, splits & custody', Icon: Users, color: '#818CF8' },
             { id: 'Split', label: 'Split & Payback', desc: 'Track shared expenses', Icon: Scale, color: '#60A5FA' },
             { id: 'Custody', label: 'Custody', desc: 'Money held for others', Icon: Wallet, color: '#34D399' },
             { id: 'Trip', label: 'Trips', desc: 'Shared trip expenses', Icon: MapPin, color: '#F97316' },
@@ -362,33 +359,6 @@ export default function MoreScreen() {
             </View>
           </TouchableOpacity>
 
-          {/* Currency Format */}
-          <View style={styles.settingRow}>
-            <View style={[styles.listIcon, { backgroundColor: '#FBBF2422' }]}>
-              <Tag color="#FBBF24" size={18} strokeWidth={2} />
-            </View>
-            <Text style={[styles.settingLabel, { color: t.text }]}>Show Currency As</Text>
-            <View style={[styles.segmentGroup, { backgroundColor: t.surface }]}>
-              {([
-                { value: 'short', label: 'Short' },
-                { value: 'full', label: 'Exact' },
-              ] as { value: CurrencyFormat; label: string }[]).map(opt => (
-                <TouchableOpacity
-                  key={opt.value}
-                  style={[
-                    styles.segmentBtn,
-                    currencyFormat === opt.value && { backgroundColor: Colors.primary },
-                  ]}
-                  onPress={() => setSetting('currencyFormat', opt.value)}
-                >
-                  <Text style={[
-                    styles.segmentText,
-                    { color: currencyFormat === opt.value ? '#fff' : t.textSecondary },
-                  ]}>{opt.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
         </View>
 
         {/* ── Danger Zone ── */}

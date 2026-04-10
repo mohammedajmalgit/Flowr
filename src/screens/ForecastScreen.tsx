@@ -28,11 +28,7 @@ type MonthRow = {
 // Helpers
 // ---------------------------------------------------------------------------
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -463,20 +459,15 @@ export default function ForecastScreen() {
 
               {(row.recurItems.length > 0 || row.emiItems.length > 0 || row.ccItems.length > 0) && (
                 <View style={[styles.forecastCardItems, { borderTopColor: isActive ? 'rgba(255,255,255,0.2)' : t.border }]}>
-                  {row.recurItems.slice(0, 2).map((item, j) => (
+                  {row.recurItems.map((item, j) => (
                     <Text key={j} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>• {item}</Text>
                   ))}
-                  {row.emiItems.slice(0, 2).map((item, j) => (
+                  {row.emiItems.map((item, j) => (
                     <Text key={`e${j}`} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.7)' : t.textMuted }]} numberOfLines={1}>· {item}</Text>
                   ))}
                   {row.ccItems.map((item, j) => (
                     <Text key={`cc${j}`} style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.85)' : Colors.warning }]} numberOfLines={1}>💳 {item}</Text>
                   ))}
-                  {(row.recurItems.length + row.emiItems.length) > 4 && (
-                    <Text style={[styles.forecastCardItem, { color: isActive ? 'rgba(255,255,255,0.5)' : t.textMuted }]}>
-                      +{row.recurItems.length + row.emiItems.length - 4} more
-                    </Text>
-                  )}
                 </View>
               )}
             </View>

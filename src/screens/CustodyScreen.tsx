@@ -12,7 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { ChevronLeft, Check, Plus, Users, TrendingDown } from 'lucide-react-native';
+import { ChevronLeft, Check, Plus, Users, TrendingDown, TrendingUp, Pencil, Trash2 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { DatePickerField } from '../components/DatePickerField';
@@ -46,11 +46,7 @@ type EntryRow = {
 type DbAccount = { id: string; name: string; icon: string };
 
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 function fmtFull(n: number): string {
@@ -93,6 +89,7 @@ export default function CustodyScreen() {
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [dbAccounts, setDbAccounts] = useState<DbAccount[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [entryFilter, setEntryFilter] = useState<'all' | 'received' | 'returned'>('all');
 
   // Add/edit-entry modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -388,7 +385,7 @@ export default function CustodyScreen() {
             <View key={person.id} style={[styles.personCard, { backgroundColor: t.card, borderColor: t.border }]}>
               <TouchableOpacity
                 style={styles.personRow}
-                onPress={() => setExpandedId(isExpanded ? null : person.id)}
+                onPress={() => { setExpandedId(isExpanded ? null : person.id); setEntryFilter('all'); }}
                 activeOpacity={0.7}
               >
                 <View style={[styles.avatar, { backgroundColor: color + '33' }]}>
@@ -414,51 +411,73 @@ export default function CustodyScreen() {
 
               {isExpanded && (
                 <View style={[styles.entryList, { borderTopColor: t.border }]}>
-                  {personEntries.length === 0 && (
-                    <Text style={[styles.noEntries, { color: t.textMuted }]}>No entries yet.</Text>
-                  )}
-                  {personEntries.map((e, i) => {
-                    const isReceived = e.amount >= 0;
-                    return (
+                  {/* Filter tabs */}
+                  <View style={[styles.filterTabs, { borderBottomColor: t.border }]}>
+                    {(['all', 'received', 'returned'] as const).map((f) => (
                       <TouchableOpacity
-                        key={e.id}
-                        style={[
-                          styles.entryRow,
-                          i < personEntries.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border },
-                        ]}
-                        onLongPress={() => {
-                          if (e.source === 'transaction') {
-                            Alert.alert('Custody Transaction', 'This entry comes from a tagged transaction.\nEdit it in the Transactions screen.', [{ text: 'OK' }]);
-                          } else {
-                            Alert.alert('Entry', 'What do you want to do?', [
-                              { text: 'Edit', onPress: () => openEditEntry(e) },
-                              { text: 'Delete', style: 'destructive', onPress: () => handleDeleteEntry(e.id) },
-                              { text: 'Cancel', style: 'cancel' },
-                            ]);
-                          }
-                        }}
-                        activeOpacity={0.7}
+                        key={f}
+                        style={[styles.filterTab, entryFilter === f && { borderBottomColor: Colors.primary, borderBottomWidth: 2 }]}
+                        onPress={() => setEntryFilter(f)}
                       >
-                        <View style={[styles.entryDot, { backgroundColor: isReceived ? Colors.income + '33' : Colors.expense + '33' }]}>
-                          <TrendingDown color={isReceived ? Colors.income : Colors.expense} size={12} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.entryMode, { color: t.text }]}>
-                            {e.source === 'transaction'
-                              ? 'Paid Expense'
-                              : isReceived ? 'Received' : 'Returned'}
-                          </Text>
-                          {e.notes ? (
-                            <Text style={[styles.entryNotes, { color: t.textMuted }]}>{e.notes}</Text>
-                          ) : null}
-                          <Text style={[styles.entryDate, { color: t.textMuted }]}>{fmtDate(e.date)}</Text>
-                        </View>
-                        <Text style={[styles.entryAmt, { color: isReceived ? Colors.income : Colors.expense }]}>
-                          {isReceived ? '+' : '−'}{fmtFull(Math.abs(e.amount))}
+                        <Text style={[styles.filterTabLabel, { color: entryFilter === f ? Colors.primary : t.textMuted }]}>
+                          {f.charAt(0).toUpperCase() + f.slice(1)}
                         </Text>
                       </TouchableOpacity>
-                    );
-                  })}
+                    ))}
+                  </View>
+
+                  {(() => {
+                    const filtered = personEntries.filter((e) => {
+                      if (entryFilter === 'received') return e.amount >= 0;
+                      if (entryFilter === 'returned') return e.amount < 0;
+                      return true;
+                    });
+                    if (filtered.length === 0) {
+                      return <Text style={[styles.noEntries, { color: t.textMuted }]}>No entries.</Text>;
+                    }
+                    return filtered.map((e, i) => {
+                      const isReceived = e.amount >= 0;
+                      return (
+                        <View
+                          key={e.id}
+                          style={[
+                            styles.entryRow,
+                            i < filtered.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
+                          ]}
+                        >
+                          <View style={[styles.entryDot, { backgroundColor: isReceived ? Colors.incomeDim : Colors.expenseDim }]}>
+                            {isReceived
+                              ? <TrendingDown color={Colors.income} size={12} strokeWidth={2.5} />
+                              : <TrendingUp color={Colors.expense} size={12} strokeWidth={2.5} />
+                            }
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.entryMode, { color: t.text }]}>
+                              {e.source === 'transaction' ? 'Paid Expense' : isReceived ? 'Received' : 'Returned'}
+                            </Text>
+                            {e.notes ? <Text style={[styles.entryNotes, { color: t.textMuted }]}>{e.notes}</Text> : null}
+                            <Text style={[styles.entryDate, { color: t.textMuted }]}>{fmtDate(e.date)}</Text>
+                          </View>
+                          <Text style={[styles.entryAmt, { color: isReceived ? Colors.income : Colors.expense }]}>
+                            {isReceived ? '+' : '−'}{fmtFull(Math.abs(e.amount))}
+                          </Text>
+                          {e.source === 'ledger' && (
+                            <View style={styles.entryActions}>
+                              <TouchableOpacity style={styles.entryActionBtn} onPress={() => openEditEntry(e)}>
+                                <Pencil color={t.textMuted} size={14} strokeWidth={2} />
+                              </TouchableOpacity>
+                              <TouchableOpacity style={styles.entryActionBtn} onPress={() => handleDeleteEntry(e.id)}>
+                                <Trash2 color={Colors.expense} size={14} strokeWidth={2} />
+                              </TouchableOpacity>
+                            </View>
+                          )}
+                          {e.source === 'transaction' && (
+                            <Text style={[{ fontSize: 10, color: t.textMuted, marginLeft: 6 }]}>tx</Text>
+                          )}
+                        </View>
+                      );
+                    });
+                  })()}
                 </View>
               )}
             </View>
@@ -717,7 +736,19 @@ const styles = StyleSheet.create({
   personSub: { fontSize: 12 },
   personBalance: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
   chevron: { fontSize: 11 },
-  entryList: { borderTopWidth: 1, paddingHorizontal: 16 },
+  entryList: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16 },
+  filterTabs: {
+    flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginBottom: 4,
+  },
+  filterTab: {
+    flex: 1, alignItems: 'center', paddingVertical: 10,
+    borderBottomWidth: 2, borderBottomColor: 'transparent',
+  },
+  filterTabLabel: { fontSize: 12, fontWeight: '600' },
+  entryActions: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 8 },
+  entryActionBtn: { padding: 6 },
   noEntries: { paddingVertical: 12, fontSize: 13, textAlign: 'center' },
   entryRow: {
     flexDirection: 'row',

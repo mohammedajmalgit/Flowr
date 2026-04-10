@@ -20,6 +20,7 @@ export const accounts = sqliteTable('accounts', {
   creditLimit: real('credit_limit'),
   isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
   isExcluded: integer('is_excluded', { mode: 'boolean' }).notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });

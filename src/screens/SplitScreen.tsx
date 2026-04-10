@@ -64,11 +64,7 @@ function genId(prefix: string): string {
 }
 
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 function fmtFull(n: number): string {
@@ -393,9 +389,10 @@ export default function SplitScreen() {
     }
 
     setNsSaving(true);
-    // Track whether we created a new transaction so we can roll it back on failure
+    // Track what we create so we can roll back correctly on failure
     let createdTxId: string | null = null;
     let createdTxAccountId: string | null = null;
+    const createdSplitIds: string[] = [];
     try {
       const db = getDb();
       const now = new Date();
@@ -448,9 +445,10 @@ export default function SplitScreen() {
           ? equalEachShare
           : parseFloat(p.share);
         const yourShare = yourTotalShare;
+        const splitId = genId('spl');
 
         await db.insert(splits).values({
-          id: genId('spl'),
+          id: splitId,
           transactionId: txId,
           personId: p.personId,
           totalAmount: total,
@@ -459,16 +457,22 @@ export default function SplitScreen() {
           isSettled: false,
           createdAt: now,
         });
+        // Track after successful insert so rollback knows which splits to clean up
+        createdSplitIds.push(splitId);
       }
 
       setShowNewSplit(false);
       await loadData();
     } catch (e: any) {
-      // Roll back the transaction we just created to avoid orphaned records
+      // Roll back in FK-safe order: splits first, then transaction, then credit account
       if (createdTxId) {
         try {
           const db = getDb();
           const now = new Date();
+          // Delete any splits that were already inserted before the failure
+          for (const sid of createdSplitIds) {
+            await db.delete(splits).where(eq(splits.id, sid));
+          }
           await db.delete(transactions).where(eq(transactions.id, createdTxId));
           if (createdTxAccountId) {
             await db.update(accounts)
@@ -1092,7 +1096,6 @@ export default function SplitScreen() {
                   style={[styles.saveBtn, { backgroundColor: Colors.primary, opacity: (nsSaving || nsSharesExceedTotal) ? 0.5 : 1, marginTop: 16 }]}
                   onPress={handleSaveNewSplit}
                   disabled={nsSaving || nsSharesExceedTotal}
-                  disabled={nsSaving}
                 >
                   <Text style={styles.saveBtnText}>{nsSaving ? 'Saving…' : 'Save Split'}</Text>
                 </TouchableOpacity>

@@ -12,6 +12,7 @@ import RecurringScreen from '../screens/RecurringScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import CategoriesScreen from '../screens/CategoriesScreen';
 import CustodyScreen from '../screens/CustodyScreen';
+import PeopleScreen from '../screens/PeopleScreen';
 import TripScreen from '../screens/TripScreen';
 import { Colors } from '../theme';
 import { SettingsContext } from '../context/SettingsContext';
@@ -62,6 +63,7 @@ export function AppNavigator() {
           options={{ headerShown: false }}
         />
         <Stack.Screen name="Trip" component={TripScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="People" component={PeopleScreen} options={{ headerShown: false }} />
       </Stack.Navigator>
     </NavigationContainer>
   );

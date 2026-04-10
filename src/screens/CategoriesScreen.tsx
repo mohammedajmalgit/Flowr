@@ -13,7 +13,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Check, Tag } from 'lucide-react-native';
+import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Check, Tag, Smile } from 'lucide-react-native';
 import { CategoryIcon, CATEGORY_ICON_LIST } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme, Colors } from '../theme';
@@ -36,16 +36,22 @@ function genId(): string {
 
 type TabType = 'expense' | 'income';
 
+type IconMode = 'lucide' | 'emoji';
+
 type FormState = {
   name: string;
   emoji: string;
   color: string;
+  iconMode: IconMode;
+  customEmoji: string;
 };
 
 const emptyForm = (): FormState => ({
   name: '',
   emoji: 'circle-dollar-sign',
   color: Colors.primary,
+  iconMode: 'lucide',
+  customEmoji: '',
 });
 
 export default function CategoriesScreen() {
@@ -88,7 +94,15 @@ export default function CategoriesScreen() {
 
   const openEdit = (cat: Category) => {
     setEditingId(cat.id);
-    setForm({ name: cat.name, emoji: cat.emoji, color: cat.color });
+    // Detect if stored icon is a lucide name or a raw emoji character
+    const isLucide = CATEGORY_ICON_LIST.some((ic) => ic.name === cat.emoji);
+    setForm({
+      name: cat.name,
+      emoji: isLucide ? cat.emoji : 'circle-dollar-sign',
+      color: cat.color,
+      iconMode: isLucide ? 'lucide' : 'emoji',
+      customEmoji: isLucide ? '' : cat.emoji,
+    });
     setModalVisible(true);
   };
 
@@ -98,13 +112,18 @@ export default function CategoriesScreen() {
       Alert.alert('Required', 'Category name cannot be empty.');
       return;
     }
+    // Resolve final icon: emoji mode uses customEmoji, lucide mode uses emoji name
+    const resolvedIcon = form.iconMode === 'emoji'
+      ? (form.customEmoji.trim() || '✦')
+      : form.emoji;
+
     const db = getDb();
     const now = new Date();
 
     if (editingId) {
       await db
         .update(categories)
-        .set({ name, emoji: form.emoji, color: form.color })
+        .set({ name, emoji: resolvedIcon, color: form.color })
         .where(eq(categories.id, editingId));
     } else {
       const maxOrder = catList.length > 0 ? catList[catList.length - 1].sortOrder + 1 : 0;
@@ -112,7 +131,7 @@ export default function CategoriesScreen() {
         id: genId(),
         name,
         type: activeTab,
-        emoji: form.emoji,
+        emoji: resolvedIcon,
         color: form.color,
         sortOrder: maxOrder,
         isDefault: false,
@@ -337,7 +356,10 @@ export default function CategoriesScreen() {
                     { backgroundColor: form.color + '22', borderColor: form.color },
                   ]}
                 >
-                  <CategoryIcon name={form.emoji} size={28} color={form.color} />
+                  {form.iconMode === 'emoji'
+                    ? <Text style={{ fontSize: 26 }}>{form.customEmoji || '✦'}</Text>
+                    : <CategoryIcon name={form.emoji} size={28} color={form.color} />
+                  }
                 </View>
                 <Text style={[styles.previewName, { color: t.text }]}>
                   {form.name || 'Category Name'}
@@ -359,27 +381,67 @@ export default function CategoriesScreen() {
 
               {/* Icon picker */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>ICON</Text>
-              <View style={styles.emojiGrid}>
-                {CATEGORY_ICON_LIST.map((ic) => (
+
+              {/* Mode tabs: Lucide / Emoji */}
+              <View style={[styles.iconModeTabs, { backgroundColor: t.surface, borderColor: t.border }]}>
+                {(['lucide', 'emoji'] as IconMode[]).map((m) => (
                   <TouchableOpacity
-                    key={ic.name}
-                    style={[
-                      styles.emojiCell,
-                      {
-                        backgroundColor: form.emoji === ic.name ? form.color + '33' : t.card,
-                        borderColor: form.emoji === ic.name ? form.color : t.border,
-                      },
-                    ]}
-                    onPress={() => setForm((f) => ({ ...f, emoji: ic.name }))}
+                    key={m}
+                    style={[styles.iconModeTab, form.iconMode === m && { backgroundColor: form.color }]}
+                    onPress={() => setForm((f) => ({ ...f, iconMode: m }))}
                   >
-                    <CategoryIcon
-                      name={ic.name}
-                      size={20}
-                      color={form.emoji === ic.name ? form.color : t.textMuted}
-                    />
+                    {m === 'lucide'
+                      ? <Tag size={13} color={form.iconMode === m ? '#fff' : t.textSecondary} strokeWidth={2} style={{ marginRight: 4 }} />
+                      : <Smile size={13} color={form.iconMode === m ? '#fff' : t.textSecondary} strokeWidth={2} style={{ marginRight: 4 }} />
+                    }
+                    <Text style={[styles.iconModeTabLabel, { color: form.iconMode === m ? '#fff' : t.textSecondary }]}>
+                      {m === 'lucide' ? 'Icons' : 'Emoji'}
+                    </Text>
                   </TouchableOpacity>
                 ))}
               </View>
+
+              {form.iconMode === 'lucide' ? (
+                <View style={styles.emojiGrid}>
+                  {CATEGORY_ICON_LIST.map((ic) => (
+                    <TouchableOpacity
+                      key={ic.name}
+                      style={[
+                        styles.emojiCell,
+                        {
+                          backgroundColor: form.emoji === ic.name ? form.color + '33' : t.card,
+                          borderColor: form.emoji === ic.name ? form.color : t.border,
+                        },
+                      ]}
+                      onPress={() => setForm((f) => ({ ...f, emoji: ic.name }))}
+                    >
+                      <CategoryIcon
+                        name={ic.name}
+                        size={20}
+                        color={form.emoji === ic.name ? form.color : t.textMuted}
+                      />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                <View style={[styles.emojiInputBox, { borderColor: t.border, backgroundColor: t.card }]}>
+                  <Text style={[styles.emojiInputPreview, { color: t.text }]}>
+                    {form.customEmoji || '✦'}
+                  </Text>
+                  <TextInput
+                    style={[styles.emojiInputField, { color: t.text }]}
+                    value={form.customEmoji}
+                    onChangeText={(v) => {
+                      // Keep only the first grapheme cluster (emoji or char)
+                      const trimmed = [...v].slice(0, 2).join('');
+                      setForm((f) => ({ ...f, customEmoji: trimmed }));
+                    }}
+                    placeholder="Type or paste an emoji…"
+                    placeholderTextColor={t.textMuted}
+                    maxLength={4}
+                  />
+                </View>
+              )}
 
               {/* Color */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>COLOR</Text>
@@ -530,6 +592,33 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
   },
+  iconModeTabs: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 3,
+    marginBottom: 12,
+  },
+  iconModeTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  iconModeTabLabel: { fontSize: 12, fontWeight: '600' },
+  emojiInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  emojiInputPreview: { fontSize: 32, minWidth: 40, textAlign: 'center' },
+  emojiInputField: { flex: 1, fontSize: 22 },
   emojiGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

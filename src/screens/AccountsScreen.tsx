@@ -13,13 +13,13 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Plus, EyeOff, Landmark, ArrowLeftRight, ChevronUp, ChevronDown } from 'lucide-react-native';
+import { Plus, EyeOff, Landmark, ArrowLeftRight, ChevronUp, ChevronDown, ArrowUpDown } from 'lucide-react-native';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { accounts, custodyEntries } from '../db/schema';
+import { accounts, custodyEntries, recurring, emis } from '../db/schema';
 import type { Account } from '../db/schema';
 import type { MainTabNav } from '../navigation/types';
 import { eq, asc } from 'drizzle-orm';
@@ -41,11 +41,7 @@ const TYPE_ICONS: Record<AccountType, string> = {
 };
 
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 function genId(): string {
@@ -116,6 +112,7 @@ export default function AccountsScreen() {
   const [expandedCcId, setExpandedCcId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [reorderMode, setReorderMode] = useState(false);
 
   const loadAccounts = useCallback(async () => {
     setLoadError(false);
@@ -126,7 +123,7 @@ export default function AccountsScreen() {
         .select()
         .from(accounts)
         .where(eq(accounts.isArchived, false))
-        .orderBy(asc(accounts.createdAt));
+        .orderBy(asc(accounts.sortOrder), asc(accounts.createdAt));
       setAccountList(rows);
 
       // Compute per-account custody sums (positive = holding for others)
@@ -240,14 +237,44 @@ export default function AccountsScreen() {
         style: 'destructive',
         onPress: async () => {
           const db = getDb();
+          const now = new Date();
           await db
             .update(accounts)
-            .set({ isArchived: true, updatedAt: new Date() })
+            .set({ isArchived: true, updatedAt: now })
             .where(eq(accounts.id, acc.id));
+          // Deactivate any recurring rules and EMIs tied to this account
+          // so they stop appearing in the "due today" list and can't be accidentally logged
+          await db.update(recurring).set({ isActive: false }).where(eq(recurring.accountId, acc.id));
+          await db.update(emis).set({ isSettled: true }).where(eq(emis.accountId, acc.id));
           loadAccounts();
         },
       },
     ]);
+  };
+
+  // Move account up or down by one position in the local list
+  const moveAccount = (id: string, dir: -1 | 1) => {
+    setAccountList((prev) => {
+      const idx = prev.findIndex((a) => a.id === id);
+      const target = idx + dir;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
+
+  // Persist the current in-memory order to the database
+  const saveOrder = async () => {
+    const db = getDb();
+    const now = new Date();
+    for (let i = 0; i < accountList.length; i++) {
+      await db
+        .update(accounts)
+        .set({ sortOrder: i, updatedAt: now })
+        .where(eq(accounts.id, accountList[i].id));
+    }
+    setReorderMode(false);
   };
 
   const totalAssets = accountList
@@ -264,12 +291,31 @@ export default function AccountsScreen() {
 
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.text }]}>Accounts</Text>
-        <TouchableOpacity
-          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
-          onPress={openAdd}
-        >
-          <Plus color={t.text} size={20} strokeWidth={2.5} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {reorderMode ? (
+            <TouchableOpacity
+              style={[styles.iconBtn, { backgroundColor: Colors.primaryDim, borderColor: Colors.primary }]}
+              onPress={saveOrder}
+            >
+              <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>Done</Text>
+            </TouchableOpacity>
+          ) : (
+            <>
+              <TouchableOpacity
+                style={[styles.iconBtn, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}
+                onPress={() => setReorderMode(true)}
+              >
+                <ArrowUpDown color={t.text} size={18} strokeWidth={2} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.iconBtn, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}
+                onPress={openAdd}
+              >
+                <Plus color={t.text} size={20} strokeWidth={2.5} />
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
       </View>
 
       {loadError && (
@@ -355,25 +401,47 @@ export default function AccountsScreen() {
             }
           }
 
+          const accIdx = accountList.indexOf(acc);
+
           return (
             <TouchableOpacity
               key={acc.id}
-              style={[styles.accountCard, { backgroundColor: t.card, borderColor: t.border }]}
+              style={[styles.accountCard, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}
               onPress={() => {
+                if (reorderMode) return;
                 if (isCredit) {
                   setExpandedCcId(isExpanded ? null : acc.id);
                 } else {
                   openEdit(acc);
                 }
               }}
-              onLongPress={() => confirmDelete(acc)}
+              onLongPress={() => { if (!reorderMode) confirmDelete(acc); }}
               activeOpacity={0.7}
             >
               {/* Top row */}
               <View style={styles.accountCardRow}>
-                <View style={[styles.accountIconBox, { backgroundColor: color + '22' }]}>
-                  <CategoryIcon name={acc.icon} size={22} color={color} />
-                </View>
+                {reorderMode ? (
+                  <View style={{ justifyContent: 'center', marginRight: 10, gap: 2 }}>
+                    <TouchableOpacity
+                      onPress={() => moveAccount(acc.id, -1)}
+                      disabled={accIdx === 0}
+                      hitSlop={{ top: 6, bottom: 6, left: 10, right: 10 }}
+                    >
+                      <ChevronUp color={accIdx === 0 ? t.border : Colors.primary} size={20} strokeWidth={2.5} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => moveAccount(acc.id, 1)}
+                      disabled={accIdx === accountList.length - 1}
+                      hitSlop={{ top: 6, bottom: 6, left: 10, right: 10 }}
+                    >
+                      <ChevronDown color={accIdx === accountList.length - 1 ? t.border : Colors.primary} size={20} strokeWidth={2.5} />
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={[styles.accountIconBox, { backgroundColor: color + '22' }]}>
+                    <CategoryIcon name={acc.icon} size={22} color={color} />
+                  </View>
+                )}
                 <View style={styles.accountInfo}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Text style={[styles.accountName, { color: t.text, flex: 1 }]} numberOfLines={1} ellipsizeMode="tail">{acc.name}</Text>
@@ -382,7 +450,7 @@ export default function AccountsScreen() {
                     )}
                   </View>
                   <Text style={[styles.accountBank, { color: t.textMuted }]}>
-                    {subtitle}{'  ·  '}{isCredit ? 'Tap to expand' : 'Hold to delete'}
+                    {subtitle}{'  ·  '}{reorderMode ? 'Tap ↑↓ to reorder' : isCredit ? 'Tap to expand' : 'Hold to delete'}
                   </Text>
                   {/* Mini credit bar — collapsed state only */}
                   {creditUsedPct !== null && !isExpanded && (
@@ -748,9 +816,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
+    shadowOffset: { width: 2, height: 2 },
+    shadowOpacity: 0.8,
+    shadowRadius: 4,
+    elevation: 2,
   },
   scroll: { paddingHorizontal: 20 },
-  banner: { borderRadius: 20, padding: 20, marginBottom: 20 },
+  banner: {
+    borderRadius: 22, padding: 20, marginBottom: 20,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28, shadowRadius: 16, elevation: 10,
+    overflow: 'hidden',
+    borderTopWidth: 1.5, borderTopColor: 'rgba(255,255,255,0.35)',
+    borderWidth: 0,
+  },
   bannerRow: { flexDirection: 'row', alignItems: 'center' },
   bannerItem: { flex: 1 },
   bannerItemCenter: { flex: 1.2, alignItems: 'center' },
@@ -767,10 +846,15 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 60 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
   accountCard: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
+    borderTopWidth: 1.5,
     padding: 16,
     marginBottom: 10,
+    shadowOffset: { width: 2, height: 2 },
+    shadowOpacity: 0.8,
+    shadowRadius: 6,
+    elevation: 3,
   },
   accountCardRow: {
     flexDirection: 'row',

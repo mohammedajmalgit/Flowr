@@ -192,7 +192,7 @@ export default function AddTransactionScreen() {
         }
       };
       load();
-    }, [route, navigation, resetForm]),
+    }, [route, navigation, resetForm, defaultAccountId]),
   );
 
   // Reload categories when type changes (not during edit prefill)
@@ -414,23 +414,44 @@ export default function AddTransactionScreen() {
             .where(eq(accounts.id, toAccountId));
         }
 
-        // Insert split rows if enabled
+        // Insert split rows if enabled — track IDs for rollback on failure
         if (splitEnabled && splitRows.length > 0) {
           const splitNow = new Date();
-          for (const row of splitRows) {
-            const theirShare = parseFloat(row.share) || 0;
-            if (theirShare <= 0) continue;
-            const splitId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-            await db.insert(splits).values({
-              id: splitId,
-              transactionId: newTxId,
-              personId: row.personId,
-              totalAmount: amt,
-              yourShare: amt - theirShare,
-              theirShare,
-              isSettled: false,
-              createdAt: splitNow,
-            });
+          const createdSplitIds: string[] = [];
+          try {
+            for (const row of splitRows) {
+              const theirShare = parseFloat(row.share) || 0;
+              if (theirShare <= 0) continue;
+              const splitId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              await db.insert(splits).values({
+                id: splitId,
+                transactionId: newTxId,
+                personId: row.personId,
+                totalAmount: amt,
+                yourShare: amt - theirShare,
+                theirShare,
+                isSettled: false,
+                createdAt: splitNow,
+              });
+              createdSplitIds.push(splitId);
+            }
+          } catch (splitErr: any) {
+            // Roll back in FK-safe order: splits → transaction → balance reversal
+            for (const sid of createdSplitIds) {
+              try { await db.delete(splits).where(eq(splits.id, sid)); } catch { }
+            }
+            try { await db.delete(transactions).where(eq(transactions.id, newTxId)); } catch { }
+            // Reverse the balance that was applied before the split loop
+            if (type === 'expense') {
+              await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+            } else if (type === 'income') {
+              await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+            } else if (type === 'transfer' && toAccountId) {
+              await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+              await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, toAccountId));
+            }
+            Alert.alert('Error', splitErr?.message ?? 'Failed to save split records. Transaction has been rolled back.');
+            return;
           }
         }
 
@@ -1222,6 +1243,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 4,
     marginBottom: 20,
+    borderWidth: 1,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 4, elevation: 2,
   },
   typeBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
   typeLabel: { fontSize: 14, fontWeight: '600' },
@@ -1229,10 +1252,12 @@ const styles = StyleSheet.create({
   amountBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
+    borderTopWidth: 1.5,
     padding: 20,
     marginBottom: 12,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
   },
   currencySymbol: { fontSize: 24, marginRight: 8, fontWeight: '300' },
   amountText: { flex: 1, fontSize: 42, fontWeight: '700', letterSpacing: -1 },
@@ -1285,6 +1310,11 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
     marginTop: 8,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 1,
+    shadowRadius: 14,
+    elevation: 8,
   },
   saveBtnText: { fontSize: 17, fontWeight: '700', color: '#fff' },
   fieldLabel: {
@@ -1319,9 +1349,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 14,
     borderWidth: 1,
+    borderTopWidth: 1.5,
     paddingHorizontal: 16,
     paddingVertical: 14,
     marginBottom: 20,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.7, shadowRadius: 4, elevation: 2,
   },
   accPickerName: { fontSize: 15, fontWeight: '600' },
   accPickerBal: { fontSize: 12, marginTop: 2 },

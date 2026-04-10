@@ -125,11 +125,7 @@ function fmtShort(d: Date): string {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 function fmtGroupDate(date: Date): string {
   const today = new Date();
@@ -262,21 +258,36 @@ export default function TransactionsScreen() {
 
   const deleteTx = useCallback(async (tx: TxRow) => {
     const db = getDb();
-    // Check for split payment history before showing the alert
-    const txSplits = await db.select({ id: splits.id }).from(splits).where(eq(splits.transactionId, tx.id));
+    // Fetch full split details to build an informative warning
+    const txSplits = await db
+      .select({ id: splits.id, theirShare: splits.theirShare, isSettled: splits.isSettled })
+      .from(splits)
+      .where(eq(splits.transactionId, tx.id));
     const splitIds = txSplits.map(s => s.id);
+
     let hasPayments = false;
+    let totalPaid = 0;
     for (const sid of splitIds) {
-      const pmts = await db.select({ id: payments.id }).from(payments).where(eq(payments.splitId, sid)).limit(1);
-      if (pmts.length > 0) { hasPayments = true; break; }
+      const pmts = await db.select({ amount: payments.amount }).from(payments).where(eq(payments.splitId, sid));
+      if (pmts.length > 0) { hasPayments = true; }
+      totalPaid += pmts.reduce((s, p) => s + p.amount, 0);
     }
 
+    const totalOwed = txSplits.reduce((s, sp) => s + sp.theirShare, 0);
+    const outstanding = Math.max(0, totalOwed - totalPaid);
+    const unsettledCount = txSplits.filter(sp => !sp.isSettled).length;
+
     const title = 'Delete Transaction';
-    const message = hasPayments
-      ? 'This transaction has recorded paybacks from a split. Deleting it will permanently erase that settlement history. Delete anyway?'
-      : splitIds.length > 0
-      ? 'This transaction has a split attached. Deleting it will also remove the split record. Continue?'
-      : 'Delete this transaction? The account balance will be reversed.';
+    let message: string;
+    if (hasPayments) {
+      message = `This transaction has recorded paybacks from a split. Deleting it will permanently erase that settlement history. Delete anyway?`;
+    } else if (unsettledCount > 0) {
+      message = `This transaction has ${unsettledCount} unsettled split${unsettledCount > 1 ? 's' : ''} with ${fmt(outstanding)} still owed. Deleting it will write off that amount. Continue?`;
+    } else if (splitIds.length > 0) {
+      message = 'This transaction has a split attached. Deleting it will also remove the split record. Continue?';
+    } else {
+      message = 'Delete this transaction? The account balance will be reversed.';
+    }
 
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
@@ -362,13 +373,13 @@ export default function TransactionsScreen() {
         <Text style={[styles.title, { color: t.text }]}>Transactions</Text>
         <View style={styles.headerActions}>
           <TouchableOpacity
-            style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+            style={[styles.iconBtn, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}
             onPress={() => setShowSortModal(true)}
           >
             <Text style={[styles.sortLabel, { color: t.textSecondary }]}>{SORT_LABELS[sortOrder]}</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+            style={[styles.iconBtn, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}
             onPress={() => { setShowSearch(!showSearch); if (showSearch) setSearch(''); }}
           >
             <Search color={t.text} size={18} strokeWidth={2} />
@@ -389,7 +400,7 @@ export default function TransactionsScreen() {
 
       {/* Search bar */}
       {showSearch && (
-        <View style={[styles.searchBar, { backgroundColor: t.card, borderColor: t.border }]}>
+        <View style={[styles.searchBar, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}>
           <Search color={t.textMuted} size={16} strokeWidth={2} style={{ marginRight: 8 }} />
           <TextInput
             style={[styles.searchInput, { color: t.text }]}
@@ -403,7 +414,7 @@ export default function TransactionsScreen() {
       )}
 
       {/* Tab row */}
-      <View style={[styles.tabRow, { backgroundColor: t.surface, borderColor: t.border }]}>
+      <View style={[styles.tabRow, { backgroundColor: t.neuBg, borderColor: t.border, shadowColor: t.neuShadowColor }]}>
         {TABS.map((tab) => {
           const active = activeTab === tab.key;
           return (
@@ -436,7 +447,7 @@ export default function TransactionsScreen() {
         </View>
       ) : (
         /* Period picker */
-        <View style={[styles.periodPicker, { backgroundColor: t.card, borderColor: t.border }]}>
+        <View style={[styles.periodPicker, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
           <View style={styles.periodDateRow}>
             {(['from', 'to'] as const).map((field, fi) => {
               const date = field === 'from' ? periodFrom : periodTo;
@@ -484,7 +495,7 @@ export default function TransactionsScreen() {
       )}
 
       {/* Summary strip */}
-      <View style={[styles.summaryStrip, { backgroundColor: t.surface }]}>
+      <View style={[styles.summaryStrip, { backgroundColor: t.neuBg, borderWidth: 1, borderColor: t.border, borderTopColor: t.neuHighlightColor }]}>
         <View style={styles.summaryItem}>
           <Text style={[styles.summaryLabel, { color: t.textMuted }]}>Income</Text>
           <Text style={[styles.summaryValue, { color: Colors.income }]}>+{fmt(income)}</Text>
@@ -544,7 +555,7 @@ export default function TransactionsScreen() {
           groups.map((group) => (
             <View key={group.date.toDateString()} style={styles.group}>
               <Text style={[styles.groupDate, { color: t.textMuted }]}>{group.label}</Text>
-              <View style={[styles.groupList, { backgroundColor: t.card, borderColor: t.border }]}>
+              <View style={[styles.groupList, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
                 {group.items.map((tx, i) => {
                   const isTransfer = tx.type === 'transfer';
                   const amountColor = isTransfer ? Colors.primary : tx.type === 'income' ? Colors.income : Colors.expense;
@@ -563,7 +574,7 @@ export default function TransactionsScreen() {
                       onPress={() => openEdit(tx)}
                       onLongPress={() => deleteTx(tx)}
                     >
-                      <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
+                      <View style={[styles.txEmoji, { backgroundColor: t.neuBg, shadowColor: t.neuShadowColor }]}>
                         {isTransfer
                           ? <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
                           : <CategoryIcon name={emoji!} size={18} color={Colors.primary} />
@@ -702,12 +713,17 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
   headerActions: { flexDirection: 'row', gap: 8 },
-  iconBtn: { width: 70, height: 30, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  iconBtn: {
+    width: 70, height: 30, borderRadius: 20,
+    alignItems: 'center', justifyContent: 'center', borderWidth: 1,
+    shadowOffset: { width: 1, height: 1 }, shadowOpacity: 0.7, shadowRadius: 3, elevation: 2,
+  },
   searchBar: {
     flexDirection: 'row', alignItems: 'center',
     marginHorizontal: 20, marginBottom: 12,
     paddingHorizontal: 14, paddingVertical: 10,
-    borderRadius: 12, borderWidth: 1,
+    borderRadius: 14, borderWidth: 1,
+    shadowOffset: { width: 1, height: 1 }, shadowOpacity: 0.7, shadowRadius: 3, elevation: 2,
   },
   searchInput: { flex: 1, fontSize: 15 },
   // Tabs
@@ -715,6 +731,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', marginHorizontal: 20, marginBottom: 10,
     borderRadius: 14, borderWidth: 1, padding: 4,
     flexShrink: 0, flexGrow: 0,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.7, shadowRadius: 4, elevation: 2,
   },
   tabItem: { flex: 1, paddingVertical: 7, alignItems: 'center' },
   tabLabel: { fontSize: 13, fontWeight: '600' },
@@ -755,6 +772,7 @@ const styles = StyleSheet.create({
   summaryStrip: {
     flexDirection: 'row', marginHorizontal: 20, borderRadius: 14,
     padding: 14, marginBottom: 10, flexShrink: 0, flexGrow: 0,
+    borderTopWidth: 1.5,
   },
   summaryItem: { flex: 1, alignItems: 'center' },
   summaryLabel: { fontSize: 11, marginBottom: 3 },
@@ -772,9 +790,16 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 14, textAlign: 'center' },
   group: { marginBottom: 20 },
   groupDate: { fontSize: 12, fontWeight: '500', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
-  groupList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
+  groupList: {
+    borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, overflow: 'hidden',
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.75, shadowRadius: 6, elevation: 3,
+  },
   txRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  txEmoji: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  txEmoji: {
+    width: 42, height: 42, borderRadius: 13,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 4, elevation: 3,
+  },
   txInfo: { flex: 1 },
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },

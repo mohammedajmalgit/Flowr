@@ -37,11 +37,7 @@ type DbCategory = { id: string; name: string; emoji: string; type: string };
 // Helpers
 // ---------------------------------------------------------------------------
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 function genId(prefix = 'r'): string {
@@ -287,12 +283,35 @@ export default function RecurringScreen() {
   // Log all due rules
   // ---------------------------------------------------------------------------
   async function handleLogAll() {
-    const dueRules = recurringList.filter((r) => r.isActive && isDueToday(new Date(r.nextDue)));
-    if (dueRules.length === 0) return;
+    const now = new Date();
+    const allDue = recurringList.filter((r) => r.isActive && isDueToday(new Date(r.nextDue)));
+    if (allDue.length === 0) return;
+
+    // Separate expired rules (endDate passed) from valid ones — same guard as handleLogNow
+    const expiredRules = allDue.filter((r) => r.endDate && now > new Date(r.endDate));
+    const dueRules = allDue.filter((r) => !r.endDate || now <= new Date(r.endDate));
+
+    if (dueRules.length === 0) {
+      // All due rules are expired — deactivate them and inform user
+      const db = getDb();
+      for (const r of expiredRules) {
+        await db.update(recurring).set({ isActive: false }).where(eq(recurring.id, r.id));
+      }
+      loadData();
+      Alert.alert(
+        'All Rules Expired',
+        `${expiredRules.length} rule${expiredRules.length > 1 ? 's were' : ' was'} due but already past their end date. They have been deactivated.`,
+      );
+      return;
+    }
+
+    const expiredNote = expiredRules.length > 0
+      ? ` (${expiredRules.length} expired rule${expiredRules.length > 1 ? 's' : ''} will be skipped)`
+      : '';
 
     Alert.alert(
       'Log All Due',
-      `Log ${dueRules.length} due rule${dueRules.length > 1 ? 's' : ''} now?`,
+      `Log ${dueRules.length} due rule${dueRules.length > 1 ? 's' : ''} now?${expiredNote}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -300,7 +319,10 @@ export default function RecurringScreen() {
           onPress: async () => {
             try {
               const db = getDb();
-              const now = new Date();
+              // Deactivate any expired rules that were in the due list
+              for (const r of expiredRules) {
+                await db.update(recurring).set({ isActive: false }).where(eq(recurring.id, r.id));
+              }
               for (const rule of dueRules) {
                 const txId = genId('tx');
                 await db.insert(transactions).values({
@@ -442,29 +464,33 @@ export default function RecurringScreen() {
     const newPaid = emi.paidInstallments + 1;
     const isFullyPaid = newPaid >= emi.totalInstallments;
 
-    await db.insert(transactions).values({
-      id: genId('tx'),
-      type: 'expense',
-      amount: emi.amount,
-      categoryId: emi.categoryId ?? null,
-      accountId: emi.accountId,
-      date: logDate,
-      notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
-      createdAt: now,
-      updatedAt: now,
-    });
+    try {
+      await db.insert(transactions).values({
+        id: genId('tx'),
+        type: 'expense',
+        amount: emi.amount,
+        categoryId: emi.categoryId ?? null,
+        accountId: emi.accountId,
+        date: logDate,
+        notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
+        createdAt: now,
+        updatedAt: now,
+      });
 
-    await db.update(accounts)
-      .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
-      .where(eq(accounts.id, emi.accountId));
+      await db.update(accounts)
+        .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
+        .where(eq(accounts.id, emi.accountId));
 
-    await db.update(emis)
-      .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
-      .where(eq(emis.id, emi.id));
+      await db.update(emis)
+        .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
+        .where(eq(emis.id, emi.id));
 
-    setShowLogModal(false);
-    setLogEmiTarget(null);
-    loadData();
+      setShowLogModal(false);
+      setLogEmiTarget(null);
+      loadData();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to log installment. Please try again.');
+    }
   }
 
   // ---------------------------------------------------------------------------

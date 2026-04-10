@@ -51,11 +51,7 @@ function getGreeting(): string {
 }
 
 function fmt(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 10000000) return `₹${(abs / 10000000).toFixed(1)}Cr`;
-  if (abs >= 100000) return `₹${(abs / 100000).toFixed(1)}L`;
-  if (abs >= 10000) return `₹${Math.round(abs / 1000)}K`;
-  return `₹${Math.round(abs).toLocaleString('en-IN')}`;
+  return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 }
 
 function fmtDate(date: Date): string {
@@ -329,7 +325,11 @@ export default function DashboardScreen() {
           <Text style={[styles.title, { color: t.text }]}>Flowr</Text>
         </View>
         <TouchableOpacity
-          style={[styles.iconBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          style={[styles.iconBtn, {
+            backgroundColor: t.neuBg,
+            borderColor: t.border,
+            shadowColor: t.neuShadowColor,
+          }]}
           onPress={() => navigation.navigate('Budget')}
         >
           <Target color={t.text} size={20} strokeWidth={2} />
@@ -367,6 +367,7 @@ export default function DashboardScreen() {
           >
             {/* Page 1: Running Balance (excluded accounts hidden) */}
             <View style={[styles.balanceCard, { backgroundColor: Colors.primary, width: CARD_W }]}>
+              <View style={styles.balCardSheen} />
               <Text style={styles.balCardLabel}>Running Balance</Text>
               <Text style={styles.balCardAmount}>{fmt(runningBalance)}</Text>
               <Text style={styles.balCardHint}>Swipe for total ›</Text>
@@ -378,14 +379,15 @@ export default function DashboardScreen() {
               )}
             </View>
             {/* Page 2: Total Balance (all accounts) */}
-            <View style={[styles.balanceCard, { backgroundColor: '#1A1A2E', width: CARD_W }]}>
-              <Text style={styles.balCardLabel}>Total Balance</Text>
-              <Text style={styles.balCardAmount}>{fmt(totalBalance)}</Text>
-              <Text style={styles.balCardHint}>All accounts including excluded</Text>
+            <View style={[styles.balanceCard, { backgroundColor: t.elevated, borderColor: t.border, borderWidth: 1, borderTopColor: t.neuHighlightColor, width: CARD_W }]}>
+              <View style={styles.balCardSheen} />
+              <Text style={[styles.balCardLabel, { color: t.textSecondary }]}>Total Balance</Text>
+              <Text style={[styles.balCardAmount, { color: t.text }]}>{fmt(totalBalance)}</Text>
+              <Text style={[styles.balCardHint, { color: t.textMuted }]}>All accounts including excluded</Text>
               <View style={styles.balTotalRow}>
                 <View style={styles.balTotalItem}>
-                  <TrendingUp color="rgba(255,255,255,0.7)" size={13} strokeWidth={2} />
-                  <Text style={styles.balTotalLabel}>
+                  <TrendingUp color={t.textSecondary} size={13} strokeWidth={2} />
+                  <Text style={[styles.balTotalLabel, { color: t.textSecondary }]}>
                     Assets  {fmt(Math.max(0, totalBalance))}
                   </Text>
                 </View>
@@ -399,11 +401,15 @@ export default function DashboardScreen() {
           </View>
 
           {/* Period Selector */}
-          <View style={[styles.periodRow, { backgroundColor: t.surface }]}>
+          <View style={[styles.periodRow, {
+            backgroundColor: t.neuBg,
+            shadowColor: t.neuShadowColor,
+            borderColor: t.border,
+          }]}>
             {PERIODS.map((p) => (
               <TouchableOpacity
                 key={p}
-                style={[styles.periodBtn, period === p && { backgroundColor: Colors.primary }]}
+                style={[styles.periodBtn, period === p && { backgroundColor: Colors.primary, shadowColor: Colors.primary }]}
                 onPress={() => setPeriod(p)}
               >
                 <Text style={[styles.periodLabel, { color: period === p ? '#fff' : t.textSecondary }]}>
@@ -415,20 +421,34 @@ export default function DashboardScreen() {
 
           {/* Income / Expense */}
           <View style={styles.incExpRow}>
-            <View style={[styles.incExpCard, { backgroundColor: Colors.incomeDim, flex: 1 }]}>
-              <Text style={[styles.incExpLabel, { color: Colors.income }]}>Income</Text>
+            <View style={[styles.incExpCard, {
+              backgroundColor: t.neuBg,
+              borderColor: t.border,
+              borderTopColor: Colors.income + '55',
+              flex: 1,
+              shadowColor: t.neuShadowColor,
+            }]}>
+              <TrendingUp color={Colors.income} size={14} strokeWidth={2.5} style={{ marginBottom: 8 }} />
+              <Text style={[styles.incExpLabel, { color: t.textSecondary }]}>Income</Text>
               <Text style={[styles.incExpValue, { color: Colors.income }]}>{fmt(income)}</Text>
             </View>
             <View style={{ width: 12 }} />
-            <View style={[styles.incExpCard, { backgroundColor: Colors.expenseDim, flex: 1 }]}>
-              <Text style={[styles.incExpLabel, { color: Colors.expense }]}>Expenses</Text>
+            <View style={[styles.incExpCard, {
+              backgroundColor: t.neuBg,
+              borderColor: t.border,
+              borderTopColor: Colors.expense + '55',
+              flex: 1,
+              shadowColor: t.neuShadowColor,
+            }]}>
+              <TrendingDown color={Colors.expense} size={14} strokeWidth={2.5} style={{ marginBottom: 8 }} />
+              <Text style={[styles.incExpLabel, { color: t.textSecondary }]}>Expenses</Text>
               <Text style={[styles.incExpValue, { color: Colors.expense }]}>{fmt(expense)}</Text>
             </View>
           </View>
 
           {/* Savings rate strip */}
           {savingsRate !== null && income > 0 && (
-            <View style={[styles.savingsStrip, { backgroundColor: t.surface }]}>
+            <View style={[styles.savingsStrip, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor }]}>
               <Text style={[styles.savingsLabel, { color: t.textSecondary }]}>Savings rate</Text>
               <View style={[styles.savingsBarBg, { backgroundColor: t.border }]}>
                 <View style={[
@@ -449,7 +469,7 @@ export default function DashboardScreen() {
 
           {/* Spending Trend — dynamic per period */}
           <Text style={[styles.sectionTitle, { color: t.text }]}>{chartLabel}</Text>
-          <View style={[styles.chartCard, { backgroundColor: t.card, borderColor: t.border }]}>
+          <View style={[styles.chartCard, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
             <View style={styles.barsRow}>
               {chartBars.map((bar, i) => {
                 const isLast = i === chartBars.length - 1;
@@ -492,7 +512,12 @@ export default function DashboardScreen() {
                 return (
                   <TouchableOpacity
                     key={b.id}
-                    style={[styles.budgetAlertCard, { backgroundColor: t.card, borderColor: over ? Colors.expense + '44' : Colors.warning + '44' }]}
+                    style={[styles.budgetAlertCard, {
+                      backgroundColor: t.neuBg,
+                      borderColor: t.border,
+                      borderTopColor: over ? Colors.expense + '88' : Colors.warning + '88',
+                      shadowColor: t.neuShadowColor,
+                    }]}
                     onPress={() => navigation.navigate('Budget')}
                   >
                     <View style={styles.budgetAlertRow}>
@@ -524,7 +549,7 @@ export default function DashboardScreen() {
           {catBreakdown.length > 0 && (
             <>
               <Text style={[styles.sectionTitle, { color: t.text }]}>By Category</Text>
-              <View style={[styles.catList, { backgroundColor: t.card, borderColor: t.border }]}>
+              <View style={[styles.catList, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
                 {catBreakdown.map((cat, i) => (
                   <View
                     key={cat.label}
@@ -550,20 +575,20 @@ export default function DashboardScreen() {
           </View>
 
           {recentTx.length === 0 ? (
-            <View style={[styles.emptyCard, { backgroundColor: t.card, borderColor: t.border }]}>
+            <View style={[styles.emptyCard, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor }]}>
               <CircleDollarSign color={t.textMuted} size={32} style={{ marginBottom: 8 }} />
               <Text style={[styles.emptyText, { color: t.textMuted }]}>
                 No transactions yet.{'\n'}Add one to get started.
               </Text>
             </View>
           ) : (
-            <View style={[styles.txList, { backgroundColor: t.card, borderColor: t.border }]}>
+            <View style={[styles.txList, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
               {recentTx.map((tx, i) => (
                 <View
                   key={tx.id}
                   style={[styles.txRow, i < recentTx.length - 1 && { borderBottomWidth: 1, borderBottomColor: t.border }]}
                 >
-                  <View style={[styles.txEmoji, { backgroundColor: t.surface }]}>
+                  <View style={[styles.txEmoji, { backgroundColor: t.neuBg, shadowColor: t.neuShadowColor }]}>
                     {tx.type === 'transfer' ? (
                       <ArrowLeftRight color={Colors.primary} size={18} strokeWidth={2} />
                     ) : (
@@ -603,13 +628,28 @@ const styles = StyleSheet.create({
   },
   greeting: { fontSize: 13 },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  iconBtn: {
+    width: 40, height: 40, borderRadius: 20,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1,
+    shadowOffset: { width: 2, height: 2 },
+    shadowOpacity: 0.9, shadowRadius: 4, elevation: 3,
+  },
   loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   errorBanner: { marginHorizontal: 20, marginBottom: 8, borderRadius: 10, borderWidth: 1, padding: 12, alignItems: 'center' },
   scroll: { paddingHorizontal: 20 },
 
   // Balance cards
-  balanceCard: { borderRadius: 20, padding: 22, marginTop: 4 },
+  balanceCard: {
+    borderRadius: 24, padding: 22, marginTop: 4,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28, shadowRadius: 16, elevation: 10,
+    overflow: 'hidden',
+  },
+  balCardSheen: {
+    position: 'absolute', top: 0, left: 0, right: 0, height: 1.5,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+  },
   balCardLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 4 },
   balCardAmount: { color: '#fff', fontSize: 36, fontWeight: '700', letterSpacing: -1, marginBottom: 6 },
   balCardHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: 10 },
@@ -622,18 +662,32 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: 3 },
 
   // Period
-  periodRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 16 },
-  periodBtn: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center' },
+  periodRow: {
+    flexDirection: 'row', borderRadius: 14, padding: 4, marginBottom: 16,
+    borderWidth: 1,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 4, elevation: 2,
+  },
+  periodBtn: {
+    flex: 1, paddingVertical: 8, borderRadius: 11, alignItems: 'center',
+    shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0, shadowRadius: 8,
+  },
   periodLabel: { fontSize: 13, fontWeight: '600' },
 
   // Income/expense
   incExpRow: { flexDirection: 'row', marginBottom: 12 },
-  incExpCard: { borderRadius: 16, padding: 16 },
+  incExpCard: {
+    borderRadius: 18, padding: 16,
+    borderWidth: 1, borderTopWidth: 1.5,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
+  },
   incExpLabel: { fontSize: 12, fontWeight: '500', marginBottom: 4 },
   incExpValue: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
 
   // Savings rate
-  savingsStrip: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, padding: 12, marginBottom: 20, gap: 10 },
+  savingsStrip: {
+    flexDirection: 'row', alignItems: 'center', borderRadius: 14, padding: 12, marginBottom: 20, gap: 10,
+    borderWidth: 1, borderTopWidth: 1.5,
+  },
   savingsLabel: { fontSize: 12, fontWeight: '500', width: 80 },
   savingsBarBg: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden' },
   savingsBarFill: { height: '100%', borderRadius: 3 },
@@ -644,7 +698,10 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
 
   // 7-day chart
-  chartCard: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 24 },
+  chartCard: {
+    borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, padding: 16, marginBottom: 24,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
+  },
   barsRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   barCol: { alignItems: 'center', flex: 1 },
   barAmount: { fontSize: 9, marginBottom: 4, textAlign: 'center' },
@@ -653,7 +710,10 @@ const styles = StyleSheet.create({
   barLabel: { fontSize: 10, marginTop: 6 },
 
   // Budget alerts
-  budgetAlertCard: { borderRadius: 14, borderWidth: 1, padding: 14, marginBottom: 10 },
+  budgetAlertCard: {
+    borderRadius: 16, borderWidth: 1, borderTopWidth: 1.5, padding: 14, marginBottom: 10,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 5, elevation: 2,
+  },
   budgetAlertRow: { flexDirection: 'row', alignItems: 'center' },
   budgetAlertTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   budgetAlertName: { fontSize: 14, fontWeight: '600' },
@@ -663,7 +723,10 @@ const styles = StyleSheet.create({
   budgetAlertSub: { fontSize: 12 },
 
   // Category breakdown (horizontal bar list)
-  catList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden', marginBottom: 24 },
+  catList: {
+    borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, overflow: 'hidden', marginBottom: 24,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
+  },
   catRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 6 },
   catDot: { width: 8, height: 8, borderRadius: 4 },
   catLabel: { fontSize: 13, fontWeight: '500' },
@@ -673,11 +736,18 @@ const styles = StyleSheet.create({
   catAmount: { fontSize: 13, fontWeight: '600', width: 60, textAlign: 'right' },
 
   // Recent
-  emptyCard: { borderRadius: 16, borderWidth: 1, padding: 32, alignItems: 'center' },
+  emptyCard: { borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, padding: 32, alignItems: 'center' },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 22 },
-  txList: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
+  txList: {
+    borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, overflow: 'hidden',
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
+  },
   txRow: { flexDirection: 'row', alignItems: 'center', padding: 14 },
-  txEmoji: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  txEmoji: {
+    width: 42, height: 42, borderRadius: 13,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 4, elevation: 3,
+  },
   txInfo: { flex: 1 },
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },

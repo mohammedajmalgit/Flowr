@@ -181,4 +181,7 @@ FOREIGN KEY (\`trip_id\`) REFERENCES \`trips\`(\`id\`) ON UPDATE no action ON DE
 FOREIGN KEY (\`person_id\`) REFERENCES \`people\`(\`id\`) ON UPDATE no action ON DELETE no action
 )`,
   `ALTER TABLE \`transactions\` ADD COLUMN \`trip_id\` text`,
+
+  // 0011 — sort_order on accounts for manual reordering
+  `ALTER TABLE \`accounts\` ADD COLUMN \`sort_order\` integer DEFAULT 0 NOT NULL`,
 ];

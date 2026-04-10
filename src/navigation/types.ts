@@ -39,6 +39,7 @@ export type RootStackParamList = {
   Reports: undefined;
   Categories: undefined;
   Trip: undefined;
+  People: undefined;
 };
 
 export type MainTabNav = CompositeNavigationProp<
