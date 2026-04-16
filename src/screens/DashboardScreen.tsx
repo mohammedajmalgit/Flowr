@@ -118,6 +118,13 @@ type RecentTx = {
 
 type CatItem = { label: string; color: string; emoji: string; amount: number; pct: number };
 
+type CcCard = {
+  id: string;
+  name: string;
+  balance: number;      // negative (debt)
+  creditLimit: number | null;
+};
+
 type BudgetAlert = {
   id: string;
   catName: string;
@@ -146,6 +153,7 @@ export default function DashboardScreen() {
   const [catBreakdown, setCatBreakdown] = useState<CatItem[]>([]);
   const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlert[]>([]);
   const [chartBars, setChartBars] = useState<ChartBar[]>([]);
+  const [ccCards, setCcCards] = useState<CcCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const balanceScrollRef = useRef<ScrollView>(null);
@@ -159,11 +167,28 @@ export default function DashboardScreen() {
 
     // --- Balances ---
     const accs = await db
-      .select({ balance: accounts.balance, isExcluded: accounts.isExcluded })
+      .select({
+        id: accounts.id,
+        name: accounts.name,
+        type: accounts.type,
+        balance: accounts.balance,
+        creditLimit: accounts.creditLimit,
+        isExcluded: accounts.isExcluded,
+      })
       .from(accounts)
       .where(eq(accounts.isArchived, false));
-    setRunningBalance(accs.filter((a) => !a.isExcluded).reduce((s, a) => s + a.balance, 0));
-    setTotalBalance(accs.reduce((s, a) => s + a.balance, 0));
+
+    // Credit cards are excluded from net worth — shown separately
+    const nonCcAccs = accs.filter((a) => a.type !== 'credit');
+    const ccAccs = accs.filter((a) => a.type === 'credit');
+    setRunningBalance(nonCcAccs.filter((a) => !a.isExcluded).reduce((s, a) => s + a.balance, 0));
+    setTotalBalance(nonCcAccs.reduce((s, a) => s + a.balance, 0));
+    setCcCards(ccAccs.map((a) => ({
+      id: a.id,
+      name: a.name,
+      balance: a.balance,
+      creditLimit: a.creditLimit ?? null,
+    })));
 
     // --- Custody balance (net outflows tagged as custody, excluding isExcluded accounts) ---
     const custodyTx = await db
@@ -365,12 +390,12 @@ export default function DashboardScreen() {
             decelerationRate="fast"
             contentContainerStyle={{ gap: 12 }}
           >
-            {/* Page 1: Running Balance (excluded accounts hidden) */}
+            {/* Page 1: Running Balance (excluded accounts hidden, CC excluded) */}
             <View style={[styles.balanceCard, { backgroundColor: Colors.primary, width: CARD_W }]}>
               <View style={styles.balCardSheen} />
-              <Text style={styles.balCardLabel}>Running Balance</Text>
+              <Text style={styles.balCardLabel}>Net Worth</Text>
               <Text style={styles.balCardAmount}>{fmt(runningBalance)}</Text>
-              <Text style={styles.balCardHint}>Swipe for total ›</Text>
+              <Text style={styles.balCardHint}>Credit cards excluded · Swipe for total ›</Text>
               {custodyBalance > 0 && (
                 <View style={styles.custodyRow}>
                   <Users color="rgba(255,255,255,0.7)" size={13} strokeWidth={2} />
@@ -378,12 +403,12 @@ export default function DashboardScreen() {
                 </View>
               )}
             </View>
-            {/* Page 2: Total Balance (all accounts) */}
+            {/* Page 2: Total Balance (all non-credit accounts) */}
             <View style={[styles.balanceCard, { backgroundColor: t.elevated, borderColor: t.border, borderWidth: 1, borderTopColor: t.neuHighlightColor, width: CARD_W }]}>
               <View style={styles.balCardSheen} />
               <Text style={[styles.balCardLabel, { color: t.textSecondary }]}>Total Balance</Text>
               <Text style={[styles.balCardAmount, { color: t.text }]}>{fmt(totalBalance)}</Text>
-              <Text style={[styles.balCardHint, { color: t.textMuted }]}>All accounts including excluded</Text>
+              <Text style={[styles.balCardHint, { color: t.textMuted }]}>All accounts incl. excluded (no CC)</Text>
               <View style={styles.balTotalRow}>
                 <View style={styles.balTotalItem}>
                   <TrendingUp color={t.textSecondary} size={13} strokeWidth={2} />
@@ -466,6 +491,97 @@ export default function DashboardScreen() {
               </Text>
             </View>
           )}
+
+          {/* Credit Cards */}
+          {ccCards.length > 0 && (() => {
+            const totalOutstanding = ccCards.reduce((s, c) => s + Math.abs(c.balance), 0);
+            const totalLimit = ccCards.reduce((s, c) => s + (c.creditLimit ?? 0), 0);
+            const overallUtil = totalLimit > 0 ? Math.round((totalOutstanding / totalLimit) * 100) : null;
+            const utilColor = overallUtil == null ? Colors.primary
+              : overallUtil >= 90 ? Colors.expense
+              : overallUtil >= 60 ? Colors.warning
+              : Colors.income;
+            return (
+              <>
+                <Text style={[styles.sectionTitle, { color: t.text }]}>Credit Cards</Text>
+                <View style={[styles.ccCard, { backgroundColor: t.neuBg, borderColor: t.border, borderTopColor: t.neuHighlightColor, shadowColor: t.neuShadowColor }]}>
+                  {/* Summary row */}
+                  <View style={styles.ccSummaryRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.ccSummaryLabel, { color: t.textSecondary }]}>Total Outstanding</Text>
+                      <Text style={[styles.ccSummaryAmount, { color: Colors.expense }]}>
+                        −{fmt(totalOutstanding)}
+                      </Text>
+                      {totalLimit > 0 && (
+                        <Text style={[styles.ccSummaryLimit, { color: t.textMuted }]}>
+                          of {fmt(totalLimit)} limit
+                        </Text>
+                      )}
+                    </View>
+                    {overallUtil !== null && (
+                      <View style={styles.ccUtilBadge}>
+                        <Text style={[styles.ccUtilPct, { color: utilColor }]}>{overallUtil}%</Text>
+                        <Text style={[styles.ccUtilLabel, { color: t.textMuted }]}>used</Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Overall utilization bar */}
+                  {overallUtil !== null && (
+                    <View style={[styles.ccBarBg, { backgroundColor: t.surface, marginBottom: 14 }]}>
+                      <View style={[styles.ccBarFill, {
+                        width: `${Math.min(100, overallUtil)}%`,
+                        backgroundColor: utilColor,
+                      }]} />
+                    </View>
+                  )}
+
+                  {/* Per-card rows */}
+                  {ccCards.map((card, i) => {
+                    const outstanding = Math.abs(card.balance);
+                    const cardUtil = card.creditLimit && card.creditLimit > 0
+                      ? Math.round((outstanding / card.creditLimit) * 100)
+                      : null;
+                    const cardUtilColor = cardUtil == null ? Colors.primary
+                      : cardUtil >= 90 ? Colors.expense
+                      : cardUtil >= 60 ? Colors.warning
+                      : Colors.income;
+                    return (
+                      <View
+                        key={card.id}
+                        style={[
+                          styles.ccRow,
+                          i < ccCards.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.ccRowName, { color: t.text }]}>{card.name}</Text>
+                          {card.creditLimit != null && card.creditLimit > 0 && (
+                            <View style={[styles.ccMiniBarBg, { backgroundColor: t.surface, marginTop: 4 }]}>
+                              <View style={[styles.ccMiniBarFill, {
+                                width: `${Math.min(100, cardUtil ?? 0)}%`,
+                                backgroundColor: cardUtilColor,
+                              }]} />
+                            </View>
+                          )}
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={[styles.ccRowAmount, { color: Colors.expense }]}>
+                            −{fmt(outstanding)}
+                          </Text>
+                          {cardUtil !== null && (
+                            <Text style={[styles.ccRowUtil, { color: cardUtilColor }]}>
+                              {cardUtil}% used
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </>
+            );
+          })()}
 
           {/* Spending Trend — dynamic per period */}
           <Text style={[styles.sectionTitle, { color: t.text }]}>{chartLabel}</Text>
@@ -752,4 +868,26 @@ const styles = StyleSheet.create({
   txLabel: { fontSize: 14, fontWeight: '500', marginBottom: 2 },
   txMeta: { fontSize: 12 },
   txAmount: { fontSize: 15, fontWeight: '600' },
+
+  // Credit cards widget
+  ccCard: {
+    borderRadius: 18, borderWidth: 1, borderTopWidth: 1.5, overflow: 'hidden', marginBottom: 24,
+    shadowOffset: { width: 2, height: 2 }, shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
+    padding: 16,
+  },
+  ccSummaryRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 10 },
+  ccSummaryLabel: { fontSize: 12, fontWeight: '500', marginBottom: 2 },
+  ccSummaryAmount: { fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
+  ccSummaryLimit: { fontSize: 12, marginTop: 2 },
+  ccUtilBadge: { alignItems: 'center', justifyContent: 'center', paddingLeft: 12 },
+  ccUtilPct: { fontSize: 28, fontWeight: '700', letterSpacing: -1 },
+  ccUtilLabel: { fontSize: 11, fontWeight: '500', marginTop: -2 },
+  ccBarBg: { height: 7, borderRadius: 4, overflow: 'hidden' },
+  ccBarFill: { height: '100%', borderRadius: 4 },
+  ccRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 12 },
+  ccRowName: { fontSize: 14, fontWeight: '500' },
+  ccMiniBarBg: { height: 4, borderRadius: 2, overflow: 'hidden', width: '100%' },
+  ccMiniBarFill: { height: '100%', borderRadius: 2 },
+  ccRowAmount: { fontSize: 14, fontWeight: '600' },
+  ccRowUtil: { fontSize: 11, fontWeight: '500', marginTop: 2 },
 });

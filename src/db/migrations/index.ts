@@ -184,4 +184,10 @@ FOREIGN KEY (\`person_id\`) REFERENCES \`people\`(\`id\`) ON UPDATE no action ON
 
   // 0011 — sort_order on accounts for manual reordering
   `ALTER TABLE \`accounts\` ADD COLUMN \`sort_order\` integer DEFAULT 0 NOT NULL`,
+
+  // 0012 — normalise credit card balances to always be negative (debt = negative)
+  // Earlier builds may have stored outstanding as a positive number.
+  // ABS(balance) is always correct; for credit accounts it must be negative so that
+  // "balance + payment" reduces the debt correctly.
+  `UPDATE \`accounts\` SET \`balance\` = -ABS(\`balance\`) WHERE \`type\` = 'credit' AND \`balance\` > 0`,
 ];

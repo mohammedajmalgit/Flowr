@@ -152,10 +152,13 @@ export default function AccountsScreen() {
   const openEdit = (acc: Account) => {
     setEditingId(acc.id);
     setOriginalType(acc.type as AccountType);
+    const isCredit = acc.type === 'credit';
     setForm({
       name: acc.name,
       type: acc.type as AccountType,
-      openingBalance: String(acc.openingBalance),
+      // Show current running balance (not the original opening balance)
+      // For credit: balance is stored negative, show positive outstanding
+      openingBalance: String(isCredit ? Math.abs(acc.balance) : acc.balance),
       accountNumber: acc.accountNumber ?? '',
       creditLimit: acc.creditLimit != null ? String(acc.creditLimit) : '',
       statementDay: acc.statementDay != null ? String(acc.statementDay) : '',
@@ -179,14 +182,9 @@ export default function AccountsScreen() {
     const accountNumber = form.accountNumber.trim().replace(/\D/g, '').slice(0, 4) || null;
 
     if (editingId) {
-      // Adjust running balance by the delta in opening balance (preserve transaction history)
-      const currentAcc = accountList.find((a) => a.id === editingId);
-      const oldOpening = currentAcc?.openingBalance ?? 0;
-      const oldBalance = currentAcc?.balance ?? 0;
-      const oldIsCredit = currentAcc?.type === 'credit';
-      const oldEffective = oldIsCredit ? -oldOpening : oldOpening;
-      const newEffective = isCredit ? -openingBalance : openingBalance;
-      const adjustedBalance = oldBalance + (newEffective - oldEffective);
+      // Directly set the balance to what the user entered (balance correction/reconciliation).
+      // For credit cards, balance is stored as negative (outstanding debt).
+      const newBalance = isCredit ? -openingBalance : openingBalance;
 
       await db
         .update(accounts)
@@ -194,7 +192,7 @@ export default function AccountsScreen() {
           name,
           type: form.type,
           openingBalance,
-          balance: adjustedBalance,
+          balance: newBalance,
           icon: TYPE_ICONS[form.type],
           color: TYPE_COLORS[form.type],
           accountNumber,
@@ -710,9 +708,11 @@ export default function AccountsScreen() {
                 </>
               )}
 
-              {/* Opening Balance / Outstanding */}
+              {/* Balance field */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>
-                {form.type === 'credit' ? 'CURRENT OUTSTANDING (₹)' : 'OPENING BALANCE (₹)'}
+                {form.type === 'credit'
+                  ? (editingId ? 'CURRENT OUTSTANDING (₹)' : 'OPENING OUTSTANDING (₹)')
+                  : (editingId ? 'CURRENT BALANCE (₹)' : 'OPENING BALANCE (₹)')}
               </Text>
               <TextInput
                 style={[

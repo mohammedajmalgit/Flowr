@@ -404,13 +404,17 @@ export default function AddTransactionScreen() {
             .set({ balance: sql`balance + ${amt}`, updatedAt: now })
             .where(eq(accounts.id, accountId));
         } else if (type === 'transfer' && toAccountId) {
+          // Source always loses money
           await db
             .update(accounts)
             .set({ balance: sql`balance - ${amt}`, updatedAt: now })
             .where(eq(accounts.id, accountId));
+          // Destination: for credit cards, always reduce the absolute outstanding
+          // (stored as negative, so +amt makes it less negative = less debt).
+          // The CASE guard handles any legacy row where balance was stored positive.
           await db
             .update(accounts)
-            .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+            .set({ balance: sql`CASE WHEN balance <= 0 THEN balance + ${amt} ELSE balance - ${amt} END`, updatedAt: now })
             .where(eq(accounts.id, toAccountId));
         }
 
@@ -448,7 +452,8 @@ export default function AddTransactionScreen() {
               await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
             } else if (type === 'transfer' && toAccountId) {
               await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
-              await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, toAccountId));
+              // Reverse: undo the CASE-guarded credit that was applied to the destination
+              await db.update(accounts).set({ balance: sql`CASE WHEN balance >= 0 THEN balance + ${amt} ELSE balance - ${amt} END`, updatedAt: now }).where(eq(accounts.id, toAccountId));
             }
             Alert.alert('Error', splitErr?.message ?? 'Failed to save split records. Transaction has been rolled back.');
             return;
@@ -479,7 +484,7 @@ export default function AddTransactionScreen() {
           .where(eq(accounts.id, accountId));
         await db
           .update(accounts)
-          .set({ balance: sql`balance + ${amt}`, updatedAt: now })
+          .set({ balance: sql`CASE WHEN balance <= 0 THEN balance + ${amt} ELSE balance - ${amt} END`, updatedAt: now })
           .where(eq(accounts.id, toAccountId));
       }
 
@@ -639,6 +644,8 @@ export default function AddTransactionScreen() {
           {(() => {
             const fromAcc = dbAccounts.find((a) => a.id === accountId);
             const toAcc = dbAccounts.find((a) => a.id === toAccountId);
+            const fromIsCredit = fromAcc?.type === 'credit';
+            const toIsCredit = toAcc?.type === 'credit';
             return (
               <>
                 <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>
@@ -649,23 +656,35 @@ export default function AddTransactionScreen() {
                     No accounts — add one in the Accounts tab.
                   </Text>
                 ) : (
-                  <TouchableOpacity
-                    style={[styles.accPickerBtn, { backgroundColor: t.card, borderColor: t.border }]}
-                    onPress={() => setShowAccModal(true)}
-                  >
-                    <CategoryIcon name={fromAcc?.icon ?? 'landmark'} size={20} color={Colors.primary} style={{ marginRight: 10 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.accPickerName, { color: t.text }]}>
-                        {fromAcc?.name ?? 'Select account'}
-                      </Text>
-                      {fromAcc && (
-                        <Text style={[styles.accPickerBal, { color: t.textSecondary }]}>
-                          {fmtBalance(fromAcc.balance)}
+                  <>
+                    <TouchableOpacity
+                      style={[styles.accPickerBtn, {
+                        backgroundColor: t.card,
+                        borderColor: fromIsCredit && type === 'transfer' ? Colors.expense : t.border,
+                      }]}
+                      onPress={() => setShowAccModal(true)}
+                    >
+                      <CategoryIcon name={fromAcc?.icon ?? 'landmark'} size={20} color={fromIsCredit && type === 'transfer' ? Colors.expense : Colors.primary} style={{ marginRight: 10 }} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.accPickerName, { color: t.text }]}>
+                          {fromAcc?.name ?? 'Select account'}
                         </Text>
-                      )}
-                    </View>
-                    <ChevronRight color={t.textMuted} size={18} />
-                  </TouchableOpacity>
+                        {fromAcc && (
+                          <Text style={[styles.accPickerBal, { color: fromIsCredit ? Colors.expense : t.textSecondary }]}>
+                            {fromIsCredit
+                              ? `₹${Math.abs(fromAcc.balance).toLocaleString('en-IN')} outstanding`
+                              : fmtBalance(fromAcc.balance)}
+                          </Text>
+                        )}
+                      </View>
+                      <ChevronRight color={t.textMuted} size={18} />
+                    </TouchableOpacity>
+                    {fromIsCredit && type === 'transfer' && (
+                      <Text style={[styles.emptyHint, { color: Colors.expense, marginTop: 6, marginBottom: 0 }]}>
+                        Charging to credit card increases debt. To pay off the card, select your bank/savings account here.
+                      </Text>
+                    )}
+                  </>
                 )}
 
                 {type === 'transfer' && (
@@ -681,13 +700,20 @@ export default function AddTransactionScreen() {
                           {toAcc?.name ?? 'Select account'}
                         </Text>
                         {toAcc && (
-                          <Text style={[styles.accPickerBal, { color: t.textSecondary }]}>
-                            {fmtBalance(toAcc.balance)}
+                          <Text style={[styles.accPickerBal, { color: toIsCredit ? Colors.income : t.textSecondary }]}>
+                            {toIsCredit
+                              ? `₹${Math.abs(toAcc.balance).toLocaleString('en-IN')} outstanding`
+                              : fmtBalance(toAcc.balance)}
                           </Text>
                         )}
                       </View>
                       <ChevronRight color={t.textMuted} size={18} />
                     </TouchableOpacity>
+                    {toIsCredit && (
+                      <Text style={[styles.emptyHint, { color: Colors.income, marginTop: 6, marginBottom: 0 }]}>
+                        Paying off credit card — outstanding balance will reduce by this amount.
+                      </Text>
+                    )}
                   </>
                 )}
               </>
@@ -1120,7 +1146,9 @@ export default function AddTransactionScreen() {
                   <CategoryIcon name={acc.icon} size={24} color={Colors.primary} style={{ marginRight: 14 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
-                    <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>
+                    <Text style={[styles.accRowType, { color: t.textMuted }]}>
+                      {isCredit ? 'Credit Card' : acc.type}
+                    </Text>
                     {usedPct !== null && (
                       <View style={{ marginTop: 6 }}>
                         <View style={[styles.miniProgressBg, { backgroundColor: t.border }]}>
@@ -1131,9 +1159,14 @@ export default function AddTransactionScreen() {
                     )}
                   </View>
                   <View style={{ alignItems: 'flex-end', marginLeft: 10 }}>
-                    <Text style={[styles.accRowBal, { color: acc.balance < 0 ? Colors.expense : t.text }]}>
-                      {fmtBalance(acc.balance)}
+                    <Text style={[styles.accRowBal, { color: isCredit ? Colors.expense : t.text }]}>
+                      {isCredit
+                        ? `−₹${Math.abs(acc.balance).toLocaleString('en-IN')}`
+                        : fmtBalance(acc.balance)}
                     </Text>
+                    {isCredit && (
+                      <Text style={{ fontSize: 10, color: t.textMuted, marginTop: 2 }}>outstanding</Text>
+                    )}
                     {accountId === acc.id && <Text style={{ color: Colors.primary, marginTop: 4 }}>✓</Text>}
                   </View>
                 </TouchableOpacity>
@@ -1163,7 +1196,9 @@ export default function AddTransactionScreen() {
                   <CategoryIcon name={acc.icon} size={24} color={Colors.primary} style={{ marginRight: 14 }} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.accRowName, { color: t.text }]}>{acc.name}</Text>
-                    <Text style={[styles.accRowType, { color: t.textMuted }]}>{acc.type}</Text>
+                    <Text style={[styles.accRowType, { color: isCredit ? Colors.income : t.textMuted }]}>
+                      {isCredit ? 'Pay off credit card' : acc.type}
+                    </Text>
                     {usedPct !== null && (
                       <View style={{ marginTop: 6 }}>
                         <View style={[styles.miniProgressBg, { backgroundColor: t.border }]}>
@@ -1174,9 +1209,14 @@ export default function AddTransactionScreen() {
                     )}
                   </View>
                   <View style={{ alignItems: 'flex-end', marginLeft: 10 }}>
-                    <Text style={[styles.accRowBal, { color: acc.balance < 0 ? Colors.expense : t.text }]}>
-                      {fmtBalance(acc.balance)}
+                    <Text style={[styles.accRowBal, { color: isCredit ? Colors.expense : t.text }]}>
+                      {isCredit
+                        ? `−₹${Math.abs(acc.balance).toLocaleString('en-IN')}`
+                        : fmtBalance(acc.balance)}
                     </Text>
+                    {isCredit && (
+                      <Text style={{ fontSize: 10, color: t.textMuted, marginTop: 2 }}>outstanding</Text>
+                    )}
                     {toAccountId === acc.id && <Text style={{ color: Colors.primary, marginTop: 4 }}>✓</Text>}
                   </View>
                 </TouchableOpacity>

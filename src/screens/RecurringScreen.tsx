@@ -30,7 +30,7 @@ type Tab = 'Recurring' | 'EMIs';
 
 type FreqType = 'daily' | 'weekly' | 'monthly' | 'custom';
 
-type DbAccount = { id: string; name: string; icon: string };
+type DbAccount = { id: string; name: string; icon: string; type: string };
 type DbCategory = { id: string; name: string; emoji: string; type: string };
 
 // ---------------------------------------------------------------------------
@@ -175,6 +175,7 @@ export default function RecurringScreen() {
   const [showLogModal, setShowLogModal] = useState(false);
   const [logEmiTarget, setLogEmiTarget] = useState<Emi | null>(null);
   const [logDate, setLogDate] = useState<Date>(new Date());
+  const [logAccountId, setLogAccountId] = useState<string | null>(null);
 
   // ---------------------------------------------------------------------------
   // Load
@@ -184,7 +185,7 @@ export default function RecurringScreen() {
     const [rList, eList, accs, cats] = await Promise.all([
       db.select().from(recurring).orderBy(asc(recurring.nextDue)),
       db.select().from(emis).orderBy(asc(emis.startDate)),
-      db.select({ id: accounts.id, name: accounts.name, icon: accounts.icon })
+      db.select({ id: accounts.id, name: accounts.name, icon: accounts.icon, type: accounts.type })
         .from(accounts).where(eq(accounts.isArchived, false)).orderBy(asc(accounts.name)),
       db.select({ id: categories.id, name: categories.name, emoji: categories.emoji, type: categories.type })
         .from(categories).orderBy(asc(categories.name)),
@@ -257,9 +258,13 @@ export default function RecurringScreen() {
                 updatedAt: logTime,
               });
 
-              const balanceDelta = rule.type === 'income' ? rule.amount : -rule.amount;
               await db.update(accounts)
-                .set({ balance: sql`balance + ${balanceDelta}`, updatedAt: logTime })
+                .set({
+                  balance: rule.type === 'income'
+                    ? sql`balance + ${rule.amount}`
+                    : sql`balance - ${rule.amount}`,
+                  updatedAt: logTime,
+                })
                 .where(eq(accounts.id, rule.accountId));
 
               const newNextDue = computeNextDue(rule.nextDue, rule.frequency as FreqType, rule.intervalDays);
@@ -453,33 +458,67 @@ export default function RecurringScreen() {
   function handleLogEmiPayment(emi: Emi) {
     setLogEmiTarget(emi);
     setLogDate(new Date());
+    setLogAccountId(emi.accountId);
     setShowLogModal(true);
   }
 
   async function saveLogPayment() {
     if (!logEmiTarget) return;
     const emi = logEmiTarget;
+    const payFromId = logAccountId ?? emi.accountId;
     const db = getDb();
     const now = new Date();
     const newPaid = emi.paidInstallments + 1;
     const isFullyPaid = newPaid >= emi.totalInstallments;
 
-    try {
-      await db.insert(transactions).values({
-        id: genId('tx'),
-        type: 'expense',
-        amount: emi.amount,
-        categoryId: emi.categoryId ?? null,
-        accountId: emi.accountId,
-        date: logDate,
-        notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
-        createdAt: now,
-        updatedAt: now,
-      });
+    // Determine if this is a "credit card EMI paid from a different account" scenario.
+    // emi.accountId = the credit card the EMI lives on
+    // payFromId     = the account the user is paying from (bank, cash, etc.)
+    // If they differ AND the EMI account is a credit card, we do a transfer-style op:
+    //   debit payFromId + credit emi.accountId (reduces CC outstanding).
+    const emiAccount = accountMap[emi.accountId];
+    const isCcTransfer = payFromId !== emi.accountId && emiAccount?.type === 'credit';
 
-      await db.update(accounts)
-        .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
-        .where(eq(accounts.id, emi.accountId));
+    try {
+      if (isCcTransfer) {
+        // Two-account operation: bank → credit card (like a payment/transfer)
+        await db.insert(transactions).values({
+          id: genId('tx'),
+          type: 'transfer',
+          amount: emi.amount,
+          categoryId: null,
+          accountId: payFromId,
+          toAccountId: emi.accountId,
+          date: logDate,
+          notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
+          createdAt: now,
+          updatedAt: now,
+        });
+        // Debit the paying account (bank/cash)
+        await db.update(accounts)
+          .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
+          .where(eq(accounts.id, payFromId));
+        // Credit the credit card (reduces outstanding)
+        await db.update(accounts)
+          .set({ balance: sql`balance + ${emi.amount}`, updatedAt: now })
+          .where(eq(accounts.id, emi.accountId));
+      } else {
+        // Standard single-account expense debit
+        await db.insert(transactions).values({
+          id: genId('tx'),
+          type: 'expense',
+          amount: emi.amount,
+          categoryId: emi.categoryId ?? null,
+          accountId: payFromId,
+          date: logDate,
+          notes: `${emi.label} — Installment ${newPaid}/${emi.totalInstallments}`,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await db.update(accounts)
+          .set({ balance: sql`balance - ${emi.amount}`, updatedAt: now })
+          .where(eq(accounts.id, payFromId));
+      }
 
       await db.update(emis)
         .set({ paidInstallments: newPaid, isSettled: isFullyPaid })
@@ -851,7 +890,9 @@ export default function RecurringScreen() {
                         )}
                       </View>
                       <Text style={[styles.emiMeta, { color: t.textMuted }]}>
-                        {acc?.name ?? '—'}
+                        <Text style={acc?.type === 'credit' ? { color: Colors.expense } : undefined}>
+                          {acc?.name ?? '—'}{acc?.type === 'credit' ? ' (CC)' : ''}
+                        </Text>
                         {' · '}{shortDate(new Date(emi.startDate))} – {shortDate(new Date(emi.endDate))}
                         {emi.debitDay != null ? ` · Debit day ${emi.debitDay}` : ''}
                       </Text>
@@ -919,32 +960,95 @@ export default function RecurringScreen() {
       {/* ========================================================= */}
       {/* Log Payment Modal                                          */}
       {/* ========================================================= */}
-      <Modal visible={showLogModal} transparent animationType="fade" onRequestClose={() => setShowLogModal(false)}>
+      <Modal visible={showLogModal} transparent animationType="slide" onRequestClose={() => setShowLogModal(false)}>
         <TouchableOpacity
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)' }}
           activeOpacity={1}
           onPress={() => setShowLogModal(false)}
         />
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }}>
-          <View style={[styles.logModalSheet, { backgroundColor: t.card }]}>
-            <View style={[styles.sheetHeader, { borderBottomColor: t.border }]}>
-              <TouchableOpacity onPress={() => setShowLogModal(false)}>
-                <Text style={{ color: Colors.primary, fontSize: 16 }}>Cancel</Text>
+          <View style={[styles.logModalSheet, { backgroundColor: t.elevated }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: t.border }]} />
+            <Text style={[styles.sheetTitle, { color: t.text, marginBottom: 4 }]}>Log EMI Payment</Text>
+            {logEmiTarget && (
+              <Text style={{ color: t.textMuted, fontSize: 13, marginBottom: 20 }}>
+                {logEmiTarget.label} · Installment #{logEmiTarget.paidInstallments + 1}/{logEmiTarget.totalInstallments} · {fmt(logEmiTarget.amount)}
+              </Text>
+            )}
+
+            <Text style={[styles.fieldLabel, { color: t.textMuted, marginTop: 0 }]}>PAYMENT DATE</Text>
+            <DatePickerField value={logDate} onChange={(d) => setLogDate(d ?? new Date())} />
+
+            {(() => {
+              const emiAcc = logEmiTarget ? accountMap[logEmiTarget.accountId] : null;
+              const isCcEmi = emiAcc?.type === 'credit';
+              const isCcTransferActive = logAccountId !== logEmiTarget?.accountId && isCcEmi;
+              return (
+                <>
+                  {isCcEmi && (
+                    <View style={[styles.ccEmiNotice, { backgroundColor: Colors.incomeDim, borderColor: Colors.income }]}>
+                      <Text style={{ color: Colors.income, fontSize: 12, fontWeight: '600' }}>
+                        Credit Card EMI · {emiAcc?.name}
+                      </Text>
+                      <Text style={{ color: Colors.income, fontSize: 11, marginTop: 2 }}>
+                        {isCcTransferActive
+                          ? `Paying from another account will reduce ${emiAcc?.name} outstanding.`
+                          : `Select a bank/cash account below to pay and reduce CC outstanding.`}
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={[styles.fieldLabel, { color: t.textMuted }]}>
+                    {isCcEmi ? 'PAY FROM (BANK / CASH)' : 'DEBIT FROM ACCOUNT'}
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
+                    {dbAccounts.map((acc) => {
+                      const isEmiAcc = acc.id === logEmiTarget?.accountId;
+                      const isSelected = logAccountId === acc.id;
+                      return (
+                        <TouchableOpacity
+                          key={acc.id}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: isSelected ? Colors.primaryDim : t.surface,
+                              borderColor: isSelected ? Colors.primary : isEmiAcc && isCcEmi ? Colors.expense : t.border,
+                              marginRight: 8,
+                            },
+                          ]}
+                          onPress={() => setLogAccountId(acc.id)}
+                        >
+                          <CategoryIcon name={acc.icon} size={14} color={isSelected ? Colors.primary : isEmiAcc && isCcEmi ? Colors.expense : t.textMuted} />
+                          <View style={{ marginLeft: 6 }}>
+                            <Text style={[styles.chipText, { color: isSelected ? Colors.primary : t.text }]}>
+                              {acc.name}
+                            </Text>
+                            {isEmiAcc && isCcEmi && (
+                              <Text style={{ fontSize: 9, color: Colors.expense }}>CC (charges here)</Text>
+                            )}
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </>
+              );
+            })()}
+
+            <View style={styles.logModalActions}>
+              <TouchableOpacity
+                style={[styles.logCancelBtn, { borderColor: t.border }]}
+                onPress={() => setShowLogModal(false)}
+              >
+                <Text style={[styles.logCancelText, { color: t.textMuted }]}>Cancel</Text>
               </TouchableOpacity>
-              <Text style={[styles.sheetTitle, { color: t.text }]}>Log Payment</Text>
-              <TouchableOpacity onPress={saveLogPayment}>
-                <Text style={{ color: Colors.primary, fontSize: 16, fontWeight: '700' }}>Log</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={{ padding: 20 }}>
-              {logEmiTarget && (
-                <Text style={{ color: t.textSecondary, fontSize: 13, marginBottom: 16 }}>
-                  {logEmiTarget.label} — Installment #{logEmiTarget.paidInstallments + 1}/{logEmiTarget.totalInstallments} · {fmt(logEmiTarget.amount)}
+              <TouchableOpacity
+                style={[styles.logConfirmBtn, { backgroundColor: Colors.primary }]}
+                onPress={saveLogPayment}
+              >
+                <Text style={styles.logConfirmText}>
+                  Log Payment #{logEmiTarget ? logEmiTarget.paidInstallments + 1 : ''}
                 </Text>
-              )}
-              <Text style={[styles.fieldLabel, { color: t.textSecondary, marginTop: 0 }]}>Payment Date</Text>
-              <DatePickerField value={logDate} onChange={(d) => setLogDate(d ?? new Date())} />
-              <View style={{ height: 20 }} />
+              </TouchableOpacity>
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -1180,19 +1284,40 @@ export default function RecurringScreen() {
               ) : null}
 
               {/* Account */}
-              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>ACCOUNT (deducted from)</Text>
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>EMI ACCOUNT</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
-                {dbAccounts.map((acc) => (
-                  <TouchableOpacity
-                    key={acc.id}
-                    style={[styles.chip, { backgroundColor: eForm.accountId === acc.id ? Colors.primaryDim : t.surface, borderColor: eForm.accountId === acc.id ? Colors.primary : t.border }]}
-                    onPress={() => setEForm((f) => ({ ...f, accountId: acc.id }))}
-                  >
-                    <CategoryIcon name={acc.icon} size={14} color={Colors.primary} style={{ marginRight: 4 }} />
-                    <Text style={[styles.chipText, { color: eForm.accountId === acc.id ? Colors.primary : t.text }]}>{acc.name}</Text>
-                  </TouchableOpacity>
-                ))}
+                {dbAccounts.map((acc) => {
+                  const isSelected = eForm.accountId === acc.id;
+                  const isCredit = acc.type === 'credit';
+                  return (
+                    <TouchableOpacity
+                      key={acc.id}
+                      style={[styles.chip, {
+                        backgroundColor: isSelected ? Colors.primaryDim : t.surface,
+                        borderColor: isSelected ? Colors.primary : t.border,
+                        marginRight: 8,
+                      }]}
+                      onPress={() => setEForm((f) => ({ ...f, accountId: acc.id }))}
+                    >
+                      <CategoryIcon name={acc.icon} size={14} color={isSelected ? Colors.primary : isCredit ? Colors.expense : t.textMuted} style={{ marginRight: 4 }} />
+                      <View>
+                        <Text style={[styles.chipText, { color: isSelected ? Colors.primary : t.text }]}>{acc.name}</Text>
+                        {isCredit && (
+                          <Text style={{ fontSize: 9, color: isSelected ? Colors.primary : Colors.expense }}>Credit Card</Text>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
+              {eForm.accountId && accountMap[eForm.accountId]?.type === 'credit' && (
+                <View style={[styles.ccEmiNotice, { backgroundColor: Colors.incomeDim, borderColor: Colors.income, marginTop: 4 }]}>
+                  <Text style={{ color: Colors.income, fontSize: 12, fontWeight: '600' }}>Credit Card EMI</Text>
+                  <Text style={{ color: Colors.income, fontSize: 11, marginTop: 2 }}>
+                    When logging payments, you can pay from a bank/cash account and the credit card outstanding will reduce automatically.
+                  </Text>
+                </View>
+              )}
 
               {/* Category */}
               <Text style={[styles.fieldLabel, { color: t.textMuted }]}>CATEGORY (optional)</Text>
@@ -1262,7 +1387,14 @@ const styles = StyleSheet.create({
   emiSubTabLabel: { fontSize: 13, fontWeight: '600' },
   emiSortBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9 },
   emiSortLabel: { fontSize: 11, fontWeight: '600' },
-  logModalSheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: 34 },
+  logModalSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40 },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 16 },
+  ccEmiNotice: { borderRadius: 10, borderWidth: 1, padding: 10, marginBottom: 12 },
+  logModalActions: { flexDirection: 'row', gap: 12, marginTop: 24 },
+  logCancelBtn: { flex: 1, borderRadius: 12, borderWidth: 1, paddingVertical: 14, alignItems: 'center' },
+  logCancelText: { fontSize: 15, fontWeight: '600' },
+  logConfirmBtn: { flex: 2, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  logConfirmText: { fontSize: 15, fontWeight: '700', color: '#fff' },
 
   // Recurring card
   recurCard: { borderRadius: 16, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },
