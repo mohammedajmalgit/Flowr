@@ -7,15 +7,17 @@ import {
   StyleSheet,
   ActivityIndicator,
   StatusBar,
+  Share,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { BarChart2 } from 'lucide-react-native';
+import { BarChart2, Download } from 'lucide-react-native';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
-import { transactions, categories } from '../db/schema';
-import { eq, and, gte, lte } from 'drizzle-orm';
+import { transactions, categories, accounts } from '../db/schema';
+import { eq, and, gte, lte, isNull } from 'drizzle-orm';
 
 type ReportRange = 'Monthly' | 'Yearly';
 
@@ -46,6 +48,7 @@ export default function ReportsScreen() {
   const [topCategories, setTopCategories] = useState<CatSummary[]>([]);
   const [ytdIncome, setYtdIncome] = useState(0);
   const [ytdExpense, setYtdExpense] = useState(0);
+  const [isExporting, setIsExporting] = useState(false);
 
   // ---------------------------------------------------------------------------
   // Load
@@ -72,7 +75,12 @@ export default function ReportsScreen() {
         })
         .from(transactions)
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
-        .where(and(gte(transactions.date, yearStart), lte(transactions.date, yearEnd)));
+        .where(and(
+          gte(transactions.date, yearStart),
+          lte(transactions.date, yearEnd),
+          isNull(transactions.custodyPersonId),
+          isNull(transactions.tripId),
+        ));
 
       // Build one bucket per month (0 = Jan, up to current month)
       const currentMonth = now.getMonth();
@@ -140,6 +148,58 @@ export default function ReportsScreen() {
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
+  async function exportCsv() {
+    setIsExporting(true);
+    try {
+      const db = getDb();
+      const now = new Date();
+      const yearStart = new Date(now.getFullYear(), 0, 1);
+      const rows = await db
+        .select({
+          date: transactions.date,
+          type: transactions.type,
+          amount: transactions.amount,
+          notes: transactions.notes,
+          tags: transactions.tags,
+          catName: categories.name,
+          accName: accounts.name,
+        })
+        .from(transactions)
+        .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+        .where(and(
+          gte(transactions.date, yearStart),
+          lte(transactions.date, now),
+          isNull(transactions.custodyPersonId),
+          isNull(transactions.tripId),
+        ));
+
+      const escape = (v: string | null | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = 'Date,Type,Amount,Category,Account,Notes,Tags';
+      const lines = rows.map(r => {
+        const d = r.date instanceof Date ? r.date : new Date(r.date as any);
+        return [
+          escape(d.toLocaleDateString('en-IN')),
+          escape(r.type),
+          String(r.amount),
+          escape(r.catName),
+          escape(r.accName),
+          escape(r.notes),
+          escape(r.tags),
+        ].join(',');
+      });
+
+      await Share.share({
+        title: `Flowr Transactions ${now.getFullYear()}.csv`,
+        message: [header, ...lines].join('\n'),
+      });
+    } catch (e: any) {
+      Alert.alert('Export failed', e?.message ?? 'Could not export CSV.');
+    } finally {
+      setIsExporting(false);
+    }
+  }
+
   // Slice summaries based on selected range
   const displaySummaries =
     range === 'Monthly'
@@ -159,7 +219,16 @@ export default function ReportsScreen() {
 
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.text }]}>Reports</Text>
-        <BarChart2 color={t.textMuted} size={22} strokeWidth={2} />
+        <TouchableOpacity
+          style={[styles.exportBtn, { backgroundColor: t.card, borderColor: t.border }]}
+          onPress={exportCsv}
+          disabled={isExporting}
+        >
+          <Download color={Colors.primary} size={16} strokeWidth={2.5} />
+          <Text style={[styles.exportBtnTxt, { color: Colors.primary }]}>
+            {isExporting ? 'Exporting…' : 'Export CSV'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -321,6 +390,8 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 },
   title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+  exportBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
+  exportBtnTxt: { fontSize: 13, fontWeight: '600' },
   scroll: { padding: 20 },
   rangeRow: { flexDirection: 'row', borderRadius: 12, padding: 4, marginBottom: 20 },
   rangeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },

@@ -186,6 +186,8 @@ export const trips = sqliteTable('trips', {
   startDate: integer('start_date', { mode: 'timestamp' }).notNull(),
   endDate: integer('end_date', { mode: 'timestamp' }),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+  // JSON: { [personId]: amount } for custom per-member shares; null = equal split
+  customSplits: text('custom_splits'),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
 

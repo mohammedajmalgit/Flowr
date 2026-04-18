@@ -12,11 +12,13 @@ import {
   Alert,
   Modal,
   FlatList,
+  Image,
   Keyboard,
 } from 'react-native';
 import DateTimePicker, { DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { CategoryIcon } from '../components/CategoryIcon';
-import { Plus, ChevronRight, Check, Calculator } from 'lucide-react-native';
+import { Plus, ChevronRight, Check, Calculator, Camera, X } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -102,6 +104,9 @@ export default function AddTransactionScreen() {
   const [activeTrips, setActiveTrips] = useState<DbTrip[]>([]);
   const [showTripPicker, setShowTripPicker] = useState(false);
 
+  // Receipt photo
+  const [receiptUri, setReceiptUri] = useState<string | null>(null);
+
   // Quick-add person (inside split)
   const [showAddPersonInSplit, setShowAddPersonInSplit] = useState(false);
   const [newSplitPersonName, setNewSplitPersonName] = useState('');
@@ -124,6 +129,7 @@ export default function AddTransactionScreen() {
     setSplitEqualMode(true);
     setCustodyPersonId(null);
     setTripId(null);
+    setReceiptUri(null);
     setShowAddPersonInSplit(false);
     setNewSplitPersonName('');
   }, []);
@@ -166,6 +172,7 @@ export default function AddTransactionScreen() {
           setNotes(e.notes ?? '');
           setTagsInput(e.tags ?? '');
           setDate(new Date(e.date));
+          setReceiptUri(e.receiptUri ?? null);
 
           const catType: 'income' | 'expense' = e.type === 'income' ? 'income' : 'expense';
           const cats = await db
@@ -194,6 +201,25 @@ export default function AddTransactionScreen() {
       load();
     }, [route, navigation, resetForm, defaultAccountId]),
   );
+
+  // Receipt photo picker
+  function pickReceipt() {
+    Alert.alert('Attach Receipt', 'Choose source', [
+      {
+        text: 'Camera',
+        onPress: () => launchCamera({ mediaType: 'photo', quality: 0.7 }, res => {
+          if (res.assets?.[0]?.uri) setReceiptUri(res.assets[0].uri);
+        }),
+      },
+      {
+        text: 'Photo Library',
+        onPress: () => launchImageLibrary({ mediaType: 'photo', quality: 0.7 }, res => {
+          if (res.assets?.[0]?.uri) setReceiptUri(res.assets[0].uri);
+        }),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
 
   // Reload categories when type changes (not during edit prefill)
   const onTypeChange = useCallback(
@@ -370,6 +396,7 @@ export default function AddTransactionScreen() {
             date,
             notes: notes.trim() || null,
             tags: tagsJson,
+            receiptUri: receiptUri ?? null,
             updatedAt: now,
           })
           .where(eq(transactions.id, editTx.id));
@@ -386,6 +413,7 @@ export default function AddTransactionScreen() {
           date,
           notes: notes.trim() || null,
           tags: tagsJson,
+          receiptUri: receiptUri ?? null,
           custodyPersonId: type !== 'transfer' ? custodyPersonId : null,
           tripId: type !== 'transfer' ? tripId : null,
           createdAt: now,
@@ -422,9 +450,14 @@ export default function AddTransactionScreen() {
         if (splitEnabled && splitRows.length > 0) {
           const splitNow = new Date();
           const createdSplitIds: string[] = [];
+          // In equal mode: compute canonical per-person share rounded to 2dp;
+          // assign any rounding remainder to "your share" (not any person's share).
+          const equalPerPerson = splitEqualMode && splitRows.length > 0
+            ? Math.floor((amt / (splitRows.length + 1)) * 100) / 100
+            : null;
           try {
             for (const row of splitRows) {
-              const theirShare = parseFloat(row.share) || 0;
+              const theirShare = equalPerPerson !== null ? equalPerPerson : (parseFloat(row.share) || 0);
               if (theirShare <= 0) continue;
               const splitId = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
               await db.insert(splits).values({
@@ -441,21 +474,26 @@ export default function AddTransactionScreen() {
             }
           } catch (splitErr: any) {
             // Roll back in FK-safe order: splits → transaction → balance reversal
+            const rollbackErrs: string[] = [];
             for (const sid of createdSplitIds) {
-              try { await db.delete(splits).where(eq(splits.id, sid)); } catch { }
+              try { await db.delete(splits).where(eq(splits.id, sid)); } catch (e: any) { rollbackErrs.push(`split: ${e?.message}`); }
             }
-            try { await db.delete(transactions).where(eq(transactions.id, newTxId)); } catch { }
+            try { await db.delete(transactions).where(eq(transactions.id, newTxId)); } catch (e: any) { rollbackErrs.push(`tx: ${e?.message}`); }
             // Reverse the balance that was applied before the split loop
-            if (type === 'expense') {
-              await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
-            } else if (type === 'income') {
-              await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
-            } else if (type === 'transfer' && toAccountId) {
-              await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
-              // Reverse: undo the CASE-guarded credit that was applied to the destination
-              await db.update(accounts).set({ balance: sql`CASE WHEN balance >= 0 THEN balance + ${amt} ELSE balance - ${amt} END`, updatedAt: now }).where(eq(accounts.id, toAccountId));
-            }
-            Alert.alert('Error', splitErr?.message ?? 'Failed to save split records. Transaction has been rolled back.');
+            try {
+              if (type === 'expense') {
+                await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+              } else if (type === 'income') {
+                await db.update(accounts).set({ balance: sql`balance - ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+              } else if (type === 'transfer' && toAccountId) {
+                await db.update(accounts).set({ balance: sql`balance + ${amt}`, updatedAt: now }).where(eq(accounts.id, accountId));
+                await db.update(accounts).set({ balance: sql`CASE WHEN balance >= 0 THEN balance + ${amt} ELSE balance - ${amt} END`, updatedAt: now }).where(eq(accounts.id, toAccountId));
+              }
+            } catch (e: any) { rollbackErrs.push(`balance: ${e?.message}`); }
+            const detail = rollbackErrs.length > 0
+              ? `\n\nRollback issues: ${rollbackErrs.join(', ')} — check your balance manually.`
+              : ' Transaction has been rolled back.';
+            Alert.alert('Error', (splitErr?.message ?? 'Failed to save split records.') + detail);
             return;
           }
         }
@@ -861,6 +899,32 @@ export default function AddTransactionScreen() {
             returnKeyType="done"
             onSubmitEditing={Keyboard.dismiss}
           />
+
+          {/* Receipt photo */}
+          <TouchableOpacity
+            style={[styles.receiptBtn, { borderColor: t.border, backgroundColor: t.card }]}
+            onPress={receiptUri ? () => Alert.alert('Receipt', 'Replace or remove?', [
+              { text: 'Replace', onPress: pickReceipt },
+              { text: 'Remove', style: 'destructive', onPress: () => setReceiptUri(null) },
+              { text: 'Cancel', style: 'cancel' },
+            ]) : pickReceipt}
+            activeOpacity={0.7}
+          >
+            {receiptUri ? (
+              <View style={styles.receiptRow}>
+                <Image source={{ uri: receiptUri }} style={styles.receiptThumb} resizeMode="cover" />
+                <Text style={[styles.receiptLabel, { color: t.text }]}>Receipt attached · tap to change</Text>
+                <TouchableOpacity onPress={() => setReceiptUri(null)}>
+                  <X color={t.textMuted} size={16} strokeWidth={2} />
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.receiptRow}>
+                <Camera color={t.textMuted} size={18} strokeWidth={2} />
+                <Text style={[styles.receiptLabel, { color: t.textMuted }]}>Attach receipt photo</Text>
+              </View>
+            )}
+          </TouchableOpacity>
 
           {/* Split section — expense only, not in edit mode */}
           {type === 'expense' && !editTx && (
@@ -1589,5 +1653,12 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  receiptBtn: {
+    borderRadius: 12, borderWidth: 1, borderStyle: 'dashed',
+    paddingVertical: 12, paddingHorizontal: 14, marginBottom: 16,
+  },
+  receiptRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  receiptThumb: { width: 40, height: 40, borderRadius: 6 },
+  receiptLabel: { flex: 1, fontSize: 13 },
 });
 

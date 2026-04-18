@@ -369,7 +369,13 @@ export default function BudgetScreen() {
           <SafeAreaView style={[{ flex: 1, backgroundColor: t.bg }]} edges={['top', 'bottom']}>
             {/* Header */}
             <View style={[styles.sheetHeader, { borderBottomColor: t.border }]}>
-              <TouchableOpacity onPress={() => setShowForm(false)}>
+              <TouchableOpacity onPress={() => {
+                setEditingId(null);
+                setFormCategoryId(null);
+                setFormPeriod('monthly');
+                setFormAmount('');
+                setShowForm(false);
+              }}>
                 <Text style={{ color: Colors.primary, fontSize: 16 }}>Cancel</Text>
               </TouchableOpacity>
               <Text style={[styles.sheetTitle, { color: t.text }]}>

@@ -504,6 +504,7 @@ export default function SplitScreen() {
   async function handleSavePayback() {
     const amt = parseFloat(paybackAmount);
     if (!amt || amt <= 0) { Alert.alert('Invalid', 'Enter a valid amount.'); return; }
+    if (amt > paybackMax) { Alert.alert('Too much', `Amount exceeds what is owed (${fmtFull(paybackMax)}).`); return; }
     if (!paybackSplitId) return;
 
     setPaybackSaving(true);

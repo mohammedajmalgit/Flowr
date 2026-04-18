@@ -12,6 +12,7 @@ export type EditTxParams = {
   date: number; // timestamp ms
   notes: string | null;
   tags: string | null;
+  receiptUri: string | null;
 };
 
 export type TabParamList = {

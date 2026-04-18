@@ -181,6 +181,17 @@ export default function AccountsScreen() {
     const balance = isCredit ? -openingBalance : openingBalance;
     const accountNumber = form.accountNumber.trim().replace(/\D/g, '').slice(0, 4) || null;
 
+    if (isCredit) {
+      const stmtDay = form.statementDay.trim() ? parseInt(form.statementDay, 10) : null;
+      const dueDay = form.dueDateDay.trim() ? parseInt(form.dueDateDay, 10) : null;
+      if (stmtDay !== null && (stmtDay < 1 || stmtDay > 31)) {
+        Alert.alert('Invalid', 'Statement day must be between 1 and 31.'); return;
+      }
+      if (dueDay !== null && (dueDay < 1 || dueDay > 31)) {
+        Alert.alert('Invalid', 'Due date day must be between 1 and 31.'); return;
+      }
+    }
+
     if (editingId) {
       // Directly set the balance to what the user entered (balance correction/reconciliation).
       // For credit cards, balance is stored as negative (outstanding debt).
@@ -264,15 +275,21 @@ export default function AccountsScreen() {
 
   // Persist the current in-memory order to the database
   const saveOrder = async () => {
-    const db = getDb();
-    const now = new Date();
-    for (let i = 0; i < accountList.length; i++) {
-      await db
-        .update(accounts)
-        .set({ sortOrder: i, updatedAt: now })
-        .where(eq(accounts.id, accountList[i].id));
+    const snapshot = [...accountList]; // keep for rollback
+    try {
+      const db = getDb();
+      const now = new Date();
+      for (let i = 0; i < accountList.length; i++) {
+        await db
+          .update(accounts)
+          .set({ sortOrder: i, updatedAt: now })
+          .where(eq(accounts.id, accountList[i].id));
+      }
+      setReorderMode(false);
+    } catch (_e) {
+      setAccountList(snapshot); // revert to pre-drag order
+      Alert.alert('Error', 'Failed to save order. Please try again.');
     }
-    setReorderMode(false);
   };
 
   const totalAssets = accountList

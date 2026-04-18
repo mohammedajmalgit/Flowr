@@ -17,7 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { accounts, transactions, categories, budgets } from '../db/schema';
-import { eq, and, gte, lte, desc, isNotNull } from 'drizzle-orm';
+import { eq, and, gte, lte, desc, isNotNull, isNull } from 'drizzle-orm';
 import type { RootStackParamList } from '../navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -200,11 +200,16 @@ export default function DashboardScreen() {
     const custIn = custodyTx.filter((tx) => tx.type === 'income' && !tx.isExcluded).reduce((s, tx) => s + tx.amount, 0);
     setCustodyBalance(custOut - custIn);
 
-    // --- Period transactions ---
+    // --- Period transactions (exclude custody + trip tagged — those show separately) ---
     const periodTx = await db
       .select({ type: transactions.type, amount: transactions.amount, categoryId: transactions.categoryId })
       .from(transactions)
-      .where(and(gte(transactions.date, start), lte(transactions.date, end)));
+      .where(and(
+        gte(transactions.date, start),
+        lte(transactions.date, end),
+        isNull(transactions.custodyPersonId),
+        isNull(transactions.tripId),
+      ));
 
     setIncome(periodTx.filter((tx) => tx.type === 'income').reduce((s, tx) => s + tx.amount, 0));
     setExpense(periodTx.filter((tx) => tx.type === 'expense').reduce((s, tx) => s + tx.amount, 0));
@@ -250,6 +255,8 @@ export default function DashboardScreen() {
         eq(transactions.type, 'expense'),
         gte(transactions.date, chartStart),
         lte(transactions.date, chartEnd),
+        isNull(transactions.custodyPersonId),
+        isNull(transactions.tripId),
       ));
     const bucketAmts = buckets.map((b) => {
       const amt = chartTx

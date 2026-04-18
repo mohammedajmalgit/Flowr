@@ -31,6 +31,7 @@ type TripRow = {
   members: { id: string; name: string }[];
   totalSpend: number;
   txCount: number;
+  customSplits: Record<string, number> | null; // null = equal split
 };
 
 type TxRow = {
@@ -88,6 +89,15 @@ export default function TripScreen() {
   const [showAddPerson, setShowAddPerson] = useState(false);
   const [newPersonName, setNewPersonName] = useState('');
 
+  // Custom split edit modal
+  const [showSplitModal, setShowSplitModal] = useState(false);
+  const [splitEditTripId, setSplitEditTripId] = useState<string | null>(null);
+  const [splitEditMembers, setSplitEditMembers] = useState<{ id: string; name: string }[]>([]);
+  const [splitEditAmounts, setSplitEditAmounts] = useState<Record<string, string>>({});
+  const [splitEditMode, setSplitEditMode] = useState<'equal' | 'custom'>('equal');
+  const [splitEditTotalSpend, setSplitEditTotalSpend] = useState(0);
+  const [isSavingSplit, setIsSavingSplit] = useState(false);
+
   const loadData = useCallback(async () => {
     const db = getDb();
 
@@ -122,6 +132,11 @@ export default function TripScreen() {
       const tripTxs = allTxs.filter(tx => tx.tripId === trip.id && tx.type === 'expense');
       const totalSpend = tripTxs.reduce((s, tx) => s + tx.amount, 0);
 
+      let customSplits: Record<string, number> | null = null;
+      if (trip.customSplits) {
+        try { customSplits = JSON.parse(trip.customSplits); } catch { /* ignore */ }
+      }
+
       return {
         id: trip.id,
         name: trip.name,
@@ -132,6 +147,7 @@ export default function TripScreen() {
         members,
         totalSpend,
         txCount: tripTxs.length,
+        customSplits,
       };
     });
 
@@ -273,6 +289,43 @@ export default function TripScreen() {
     }
   }
 
+  function openSplitEdit(trip: TripRow) {
+    setSplitEditTripId(trip.id);
+    setSplitEditMembers(trip.members);
+    setSplitEditTotalSpend(trip.totalSpend);
+    const isCustom = trip.customSplits !== null;
+    setSplitEditMode(isCustom ? 'custom' : 'equal');
+    const amounts: Record<string, string> = {};
+    for (const m of trip.members) {
+      amounts[m.id] = isCustom
+        ? String(trip.customSplits![m.id] ?? 0)
+        : String(Math.round(trip.totalSpend / Math.max(trip.members.length, 1)));
+    }
+    setSplitEditAmounts(amounts);
+    setShowSplitModal(true);
+  }
+
+  async function saveSplitEdit() {
+    if (!splitEditTripId) return;
+    setIsSavingSplit(true);
+    try {
+      const db = getDb();
+      const customSplits = splitEditMode === 'custom' ? splitEditAmounts : null;
+      const json = customSplits
+        ? JSON.stringify(Object.fromEntries(
+            Object.entries(customSplits).map(([k, v]) => [k, parseFloat(v) || 0])
+          ))
+        : null;
+      await db.update(trips).set({ customSplits: json } as any).where(eq(trips.id, splitEditTripId));
+      setShowSplitModal(false);
+      loadData();
+    } catch (e: any) {
+      Alert.alert('Error', e?.message ?? 'Failed to save split.');
+    } finally {
+      setIsSavingSplit(false);
+    }
+  }
+
   const activeTrips = tripList.filter(t => t.isActive);
   const pastTrips = tripList.filter(t => !t.isActive);
 
@@ -329,20 +382,47 @@ export default function TripScreen() {
         {isExpanded && (
           <View style={[styles.expandedSection, { borderTopColor: t.border }]}>
             {/* Per-member breakdown */}
-            {trip.members.length > 0 && (
-              <View style={[styles.splitCard, { backgroundColor: t.surface }]}>
-                <Text style={[styles.splitTitle, { color: t.textSecondary }]}>Equal Split</Text>
-                {trip.members.map(m => (
-                  <View key={m.id} style={styles.splitRow}>
-                    <View style={[styles.avatarSm, { backgroundColor: avatarColor(m.name) }]}>
-                      <Text style={styles.avatarSmText}>{initials(m.name)}</Text>
-                    </View>
-                    <Text style={[styles.splitName, { color: t.text }]}>{m.name}</Text>
-                    <Text style={[styles.splitAmt, { color: Colors.expense }]}>{fmt(perPerson)}</Text>
+            {trip.members.length > 0 && (() => {
+              const isCustom = trip.customSplits !== null;
+              return (
+                <View style={[styles.splitCard, { backgroundColor: t.surface }]}>
+                  <View style={styles.splitTitleRow}>
+                    <Text style={[styles.splitTitle, { color: t.textSecondary }]}>
+                      {isCustom ? 'Custom Split' : 'Equal Split'}
+                    </Text>
+                    <TouchableOpacity onPress={() => openSplitEdit(trip)} style={styles.splitEditBtn}>
+                      <Text style={{ color: Colors.primary, fontSize: 12, fontWeight: '600' }}>Edit</Text>
+                    </TouchableOpacity>
                   </View>
-                ))}
-              </View>
-            )}
+                  {trip.members.map(m => {
+                    const share = isCustom
+                      ? (trip.customSplits![m.id] ?? 0)
+                      : perPerson;
+                    return (
+                      <View key={m.id} style={styles.splitRow}>
+                        <View style={[styles.avatarSm, { backgroundColor: avatarColor(m.name) }]}>
+                          <Text style={styles.avatarSmText}>{initials(m.name)}</Text>
+                        </View>
+                        <Text style={[styles.splitName, { color: t.text }]}>{m.name}</Text>
+                        <Text style={[styles.splitAmt, { color: Colors.expense }]}>{fmt(share)}</Text>
+                      </View>
+                    );
+                  })}
+                  {isCustom && (() => {
+                    const customTotal = Object.values(trip.customSplits!).reduce((s, v) => s + v, 0);
+                    const diff = trip.totalSpend - customTotal;
+                    if (Math.abs(diff) > 0.5) {
+                      return (
+                        <Text style={{ color: Colors.warning, fontSize: 11, marginTop: 6 }}>
+                          ⚠ Custom shares total {fmt(customTotal)} vs trip spend {fmt(trip.totalSpend)} (diff {fmt(Math.abs(diff))})
+                        </Text>
+                      );
+                    }
+                    return null;
+                  })()}
+                </View>
+              );
+            })()}
 
             {/* Transaction list */}
             {expandedTxs.length > 0 && (
@@ -436,6 +516,90 @@ export default function TripScreen() {
         <View style={{ height: 32 }} />
       </ScrollView>
 
+      {/* Split Edit Modal */}
+      <Modal visible={showSplitModal} animationType="slide" transparent onRequestClose={() => setShowSplitModal(false)}>
+        <View style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ width: '100%' }}>
+            <View style={[styles.modalSheet, { backgroundColor: t.card }]}>
+              <View style={styles.modalHandle} />
+              <Text style={[styles.modalTitle, { color: t.text }]}>Edit Split</Text>
+
+              {/* Mode toggle */}
+              <View style={[styles.splitModeRow, { backgroundColor: t.surface, borderColor: t.border }]}>
+                {(['equal', 'custom'] as const).map(mode => (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.splitModeBtn, splitEditMode === mode && { backgroundColor: Colors.primary }]}
+                    onPress={() => {
+                      setSplitEditMode(mode);
+                      if (mode === 'equal' && splitEditMembers.length > 0) {
+                        const each = Math.round(splitEditTotalSpend / splitEditMembers.length);
+                        const amounts: Record<string, string> = {};
+                        for (const m of splitEditMembers) amounts[m.id] = String(each);
+                        setSplitEditAmounts(amounts);
+                      }
+                    }}
+                  >
+                    <Text style={[styles.splitModeTxt, { color: splitEditMode === mode ? '#fff' : t.textSecondary }]}>
+                      {mode === 'equal' ? 'Equal' : 'Custom'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                {splitEditMembers.map(m => (
+                  <View key={m.id} style={styles.splitEditRow}>
+                    <View style={[styles.avatarSm, { backgroundColor: avatarColor(m.name) }]}>
+                      <Text style={styles.avatarSmText}>{initials(m.name)}</Text>
+                    </View>
+                    <Text style={[styles.splitEditName, { color: t.text, flex: 1 }]}>{m.name}</Text>
+                    <TextInput
+                      style={[styles.splitEditInput, { backgroundColor: t.surface, borderColor: t.border, color: t.text }]}
+                      value={splitEditAmounts[m.id] ?? '0'}
+                      onChangeText={v => {
+                        if (splitEditMode === 'custom') {
+                          const cleaned = v.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+                          setSplitEditAmounts(prev => ({ ...prev, [m.id]: cleaned }));
+                        }
+                      }}
+                      editable={splitEditMode === 'custom'}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                ))}
+                {splitEditMode === 'custom' && (() => {
+                  const total = Object.values(splitEditAmounts).reduce((s, v) => s + (parseFloat(v) || 0), 0);
+                  return (
+                    <Text style={{ color: Math.abs(total - splitEditTotalSpend) > 0.5 ? Colors.warning : Colors.income, fontSize: 12, marginTop: 8, textAlign: 'right' }}>
+                      Total: {fmt(total)} {Math.abs(total - splitEditTotalSpend) < 0.5 ? '✓' : `(trip: ${fmt(splitEditTotalSpend)})`}
+                    </Text>
+                  );
+                })()}
+                <View style={{ height: 16 }} />
+              </ScrollView>
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={[styles.modalBtn, { borderColor: t.border, borderWidth: 1 }]}
+                  onPress={() => setShowSplitModal(false)}
+                  disabled={isSavingSplit}
+                >
+                  <Text style={[styles.modalBtnText, { color: t.text }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalBtn, { backgroundColor: Colors.primary, opacity: isSavingSplit ? 0.6 : 1 }]}
+                  onPress={saveSplitEdit}
+                  disabled={isSavingSplit}
+                >
+                  <Text style={[styles.modalBtnText, { color: '#fff' }]}>{isSavingSplit ? 'Saving…' : 'Save Split'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
       {/* Add/Edit Trip Modal */}
       <Modal visible={showModal} animationType="slide" transparent onRequestClose={() => setShowModal(false)}>
         <View style={styles.modalOverlay}>
@@ -468,7 +632,7 @@ export default function TripScreen() {
 
                 {/* Dates */}
                 <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>Start Date</Text>
-                <DatePickerField value={tripStart} onChange={setTripStart} maxDate={new Date()} />
+                <DatePickerField value={tripStart} onChange={(d) => d && setTripStart(d)} maxDate={new Date()} />
 
                 <Text style={[styles.fieldLabel, { color: t.textSecondary }]}>End Date</Text>
                 <DatePickerField value={tripEnd} onChange={setTripEnd} nullable />
@@ -536,7 +700,17 @@ export default function TripScreen() {
               <View style={styles.modalActions}>
                 <TouchableOpacity
                   style={[styles.modalBtn, { borderColor: t.border, borderWidth: 1 }]}
-                  onPress={() => setShowModal(false)}
+                  onPress={() => {
+                    setEditingId(null);
+                    setTripName('');
+                    setTripDesc('');
+                    setTripStart(new Date());
+                    setTripEnd(null);
+                    setSelectedMemberIds([]);
+                    setShowAddPerson(false);
+                    setNewPersonName('');
+                    setShowModal(false);
+                  }}
                   disabled={isSaving}
                 >
                   <Text style={[styles.modalBtnText, { color: t.text }]}>Cancel</Text>
@@ -580,7 +754,15 @@ const styles = StyleSheet.create({
   expandedSection: { borderTopWidth: 1, marginTop: 12, paddingTop: 12 },
   splitCard: { borderRadius: 10, padding: 12 },
   splitTitle: { fontSize: 11, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
+  splitTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  splitEditBtn: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   splitRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, gap: 10 },
+  splitModeRow: { flexDirection: 'row', borderRadius: 10, padding: 3, marginBottom: 16, borderWidth: 1 },
+  splitModeBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  splitModeTxt: { fontSize: 13, fontWeight: '600' },
+  splitEditRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  splitEditName: { fontSize: 14, fontWeight: '500' },
+  splitEditInput: { width: 100, borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, textAlign: 'right' },
   avatarSm: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   avatarSmText: { color: '#fff', fontSize: 9, fontWeight: '700' },
   splitName: { flex: 1, fontSize: 13 },

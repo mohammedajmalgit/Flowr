@@ -190,4 +190,7 @@ FOREIGN KEY (\`person_id\`) REFERENCES \`people\`(\`id\`) ON UPDATE no action ON
   // ABS(balance) is always correct; for credit accounts it must be negative so that
   // "balance + payment" reduces the debt correctly.
   `UPDATE \`accounts\` SET \`balance\` = -ABS(\`balance\`) WHERE \`type\` = 'credit' AND \`balance\` > 0`,
+
+  // 0013 — custom_splits JSON column on trips (per-member custom share amounts)
+  `ALTER TABLE \`trips\` ADD COLUMN \`custom_splits\` text`,
 ];

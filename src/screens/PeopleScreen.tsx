@@ -10,7 +10,7 @@ import { useTheme, Colors } from '../theme';
 import { getDb } from '../db/client';
 import { people, splits, custodyEntries, transactions, payments } from '../db/schema';
 import type { Person } from '../db/schema';
-import { eq, desc, and } from 'drizzle-orm';
+import { eq, desc, and, isNotNull } from 'drizzle-orm';
 
 function fmt(n: number): string {
   return '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
@@ -63,7 +63,8 @@ export default function PeopleScreen() {
       db.select({
         custodyPersonId: transactions.custodyPersonId,
         amount: transactions.amount,
-      }).from(transactions),
+        type: transactions.type,
+      }).from(transactions).where(isNotNull(transactions.custodyPersonId)),
     ]);
 
     // Per-person split owed (unsettled their_share)
@@ -81,7 +82,8 @@ export default function PeopleScreen() {
     }
     for (const tx of custodyTx) {
       if (tx.custodyPersonId) {
-        custodyMap.set(tx.custodyPersonId, (custodyMap.get(tx.custodyPersonId) ?? 0) + tx.amount);
+        const delta = tx.type === 'income' ? -tx.amount : tx.amount;
+        custodyMap.set(tx.custodyPersonId, (custodyMap.get(tx.custodyPersonId) ?? 0) + delta);
       }
     }
 

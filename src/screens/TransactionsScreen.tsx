@@ -139,7 +139,7 @@ function fmtGroupDate(date: Date): string {
 
 type TxRow = {
   id: string; type: string; amount: number; date: Date;
-  notes: string | null; tags: string | null;
+  notes: string | null; tags: string | null; receiptUri: string | null;
   catName: string | null; catEmoji: string | null; accName: string | null;
   accountId: string; categoryId: string | null; toAccountId: string | null;
 };
@@ -191,6 +191,7 @@ export default function TransactionsScreen() {
         .select({
           id: transactions.id, type: transactions.type, amount: transactions.amount,
           date: transactions.date, notes: transactions.notes, tags: transactions.tags,
+          receiptUri: transactions.receiptUri,
           catName: categories.name, catEmoji: categories.emoji, accName: accounts.name,
           accountId: transactions.accountId, categoryId: transactions.categoryId,
           toAccountId: transactions.toAccountId,
@@ -321,7 +322,7 @@ export default function TransactionsScreen() {
         id: tx.id, type: tx.type, amount: tx.amount,
         accountId: tx.accountId, toAccountId: tx.toAccountId,
         categoryId: tx.categoryId, date: tx.date.getTime(),
-        notes: tx.notes, tags: tx.tags,
+        notes: tx.notes, tags: tx.tags, receiptUri: tx.receiptUri ?? null,
       },
     });
   }, [navigation]);

@@ -399,6 +399,10 @@ export default function RecurringScreen() {
     const amount = parseFloat(rForm.amount);
     if (!amount || amount <= 0) { Alert.alert('Required', 'Enter a valid amount.'); return; }
     if (!rForm.accountId) { Alert.alert('Required', 'Select an account.'); return; }
+    if (rForm.frequency === 'custom') {
+      const days = parseInt(rForm.intervalDays, 10);
+      if (!days || days < 1) { Alert.alert('Invalid', 'Interval must be at least 1 day.'); return; }
+    }
     const startDate = rForm.startDate;
     const endDate = rForm.endDate;
     if (endDate && endDate <= startDate) {
